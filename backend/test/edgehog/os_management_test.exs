@@ -1,7 +1,7 @@
 #
 # This file is part of Edgehog.
 #
-# Copyright 2022 SECO Mind Srl
+# Copyright 2022 - 2026 SECO Mind Srl
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
@@ -19,160 +19,189 @@
 #
 
 defmodule Edgehog.OSManagementTest do
-  use Edgehog.AstarteMockCase
-  use Edgehog.DataCase
-  use Edgehog.EphemeralImageMockCase
+  use Edgehog.DataCase, async: true
 
-  alias Edgehog.Devices
+  alias Ash.Error.Invalid
+  alias Astarte.Client.APIError
+  alias Edgehog.Astarte.Device.OTARequest
+  alias Edgehog.Error.AstarteAPIError
   alias Edgehog.OSManagement
+  alias Edgehog.OSManagement.EphemeralImage
 
   describe "ota_operations" do
-    alias Edgehog.OSManagement.OTAOperation
-
-    import Edgehog.AstarteFixtures
+    import Edgehog.BaseImagesFixtures
     import Edgehog.DevicesFixtures
     import Edgehog.OSManagementFixtures
+    import Edgehog.TenantsFixtures
+
+    alias Edgehog.OSManagement.OTAOperation
 
     setup do
-      cluster = cluster_fixture()
-      realm = realm_fixture(cluster)
+      tenant = tenant_fixture()
+      device = device_fixture(tenant: tenant)
 
-      device =
-        device_fixture(realm)
-        |> Devices.preload_astarte_resources_for_device()
-
-      %{cluster: cluster, realm: realm, device: device}
+      %{tenant: tenant, device: device}
     end
 
-    @invalid_attrs %{base_image_url: nil, status: "invalid status"}
-
-    test "list_ota_operations/0 returns all ota_operations", %{device: device} do
-      ota_operation = manual_ota_operation_fixture(device)
-      assert OSManagement.list_ota_operations() == [ota_operation]
-    end
-
-    test "list_device_ota_operations/1 just returns the device ota_operations", %{
+    test "create_managed_ota_operation/2 with valid data creates an ota_operation", %{
       device: device,
-      realm: realm
+      tenant: tenant
     } do
-      ota_operation = manual_ota_operation_fixture(device)
-      other_device = device_fixture(realm)
+      base_image = base_image_fixture(tenant: tenant)
 
-      other_ota_operation = manual_ota_operation_fixture(other_device)
-      assert OSManagement.list_ota_operations() == [ota_operation, other_ota_operation]
-      assert OSManagement.list_device_ota_operations(device) == [ota_operation]
-    end
-
-    test "get_ota_operation!/1 returns the ota_operation with given id", %{device: device} do
-      ota_operation = manual_ota_operation_fixture(device)
-      assert OSManagement.get_ota_operation!(ota_operation.id) == ota_operation
-    end
-
-    test "create_manual_ota_operation/2 with valid data creates an ota_operation", %{
-      device: device
-    } do
-      bucket_url = "https://updates.acme.com"
-      fake_image = %Plug.Upload{path: "/tmp/ota_image_v2.bin", filename: "ota_image_v2.bin"}
-
-      Edgehog.OSManagement.EphemeralImageMock
-      |> expect(:upload, fn tenant_id, ota_operation_id, upload ->
-        assert fake_image == upload
-
-        file_name =
-          "uploads/tenants/#{tenant_id}/ephemeral_ota_images/#{ota_operation_id}/#{upload.filename}"
-
-        file_url = "#{bucket_url}/#{file_name}"
-        {:ok, file_url}
-      end)
-
-      Edgehog.Astarte.Device.OTARequestMock
-      |> expect(:post, fn _client, device_id, _uuid, _url ->
+      expect(OTARequest.V1, :update, fn _client, device_id, _uuid, url ->
         assert device_id == device.device_id
+        assert url == base_image.url
         :ok
       end)
 
       assert {:ok, %OTAOperation{} = ota_operation} =
-               OSManagement.create_manual_ota_operation(device, fake_image)
+               OSManagement.create_managed_ota_operation(
+                 %{device_id: device.id, base_image_url: base_image.url},
+                 tenant: tenant
+               )
 
-      assert ota_operation.base_image_url =~ bucket_url
-      assert ota_operation.base_image_url =~ ota_operation.id
-      assert ota_operation.base_image_url =~ fake_image.filename
+      assert ota_operation.base_image_url == base_image.url
       assert ota_operation.status == :pending
       assert ota_operation.status_code == nil
-      assert ota_operation.manual? == true
+      assert ota_operation.manual? == false
     end
 
-    test "create_manual_ota_operation/2 fails if upload fails", %{device: device} do
-      fake_image = %Plug.Upload{path: "/tmp/ota_image_v2.bin", filename: "ota_image_v2.bin"}
+    test "successful create_managed_ota_operation/2 publishes on PubSub", %{
+      tenant: tenant,
+      device: device
+    } do
+      base_image = base_image_fixture(tenant: tenant)
 
-      Edgehog.OSManagement.EphemeralImageMock
-      |> expect(:upload, fn _tenant_id, _ota_operation_id, _upload ->
-        {:error, :cannot_upload}
-      end)
+      assert :ok = Phoenix.PubSub.subscribe(Edgehog.PubSub, "ota_operations:*")
 
-      Edgehog.Astarte.Device.OTARequestMock
-      |> expect(:post, 0, fn _client, _device_id, _uuid, _url ->
-        :ok
-      end)
-
-      assert {:error, :cannot_upload} =
-               OSManagement.create_manual_ota_operation(device, fake_image)
-    end
-
-    test "create_manual_ota_operation/2 fails and deletes the upload if the Astarte request fails",
-         %{
-           device: device
-         } do
-      bucket_url = "https://updates.acme.com"
-      fake_image = %Plug.Upload{path: "/tmp/ota_image_v2.bin", filename: "ota_image_v2.bin"}
-
-      Edgehog.OSManagement.EphemeralImageMock
-      |> expect(:upload, fn tenant_id, ota_operation_id, upload ->
-        assert fake_image == upload
-
-        file_name =
-          "uploads/tenants/#{tenant_id}/ephemeral_ota_images/#{ota_operation_id}/#{upload.filename}"
-
-        file_url = "#{bucket_url}/#{file_name}"
-        {:ok, file_url}
-      end)
-      |> expect(:delete, fn _tenant_id, _ota_operation_id, url ->
-        assert url =~ bucket_url
-        assert url =~ fake_image.filename
-
-        :ok
-      end)
-
-      Edgehog.Astarte.Device.OTARequestMock
-      |> expect(:post, fn _client, _device_id, _uuid, _url ->
-        {:error, %Astarte.Client.APIError{status: 503, response: "Cannot push to device"}}
-      end)
-
-      assert {:error, %Astarte.Client.APIError{}} =
-               OSManagement.create_manual_ota_operation(device, fake_image)
-    end
-
-    test "update_ota_operation/2 with valid data updates the ota_operation", %{device: device} do
-      ota_operation = manual_ota_operation_fixture(device)
-
-      update_attrs = %{
-        status: :in_progress
-      }
+      expect(OTARequest.V1, :update, fn _client, _device_id, _uuid, _url -> :ok end)
 
       assert {:ok, %OTAOperation{} = ota_operation} =
-               OSManagement.update_ota_operation(ota_operation, update_attrs)
+               OSManagement.create_managed_ota_operation(
+                 %{device_id: device.id, base_image_url: base_image.url},
+                 tenant: tenant
+               )
 
-      assert ota_operation.status == :in_progress
+      assert_receive %Phoenix.Socket.Broadcast{
+        event: "create_managed",
+        payload: %Ash.Notifier.Notification{
+          data: ^ota_operation
+        }
+      }
     end
 
-    test "update_ota_operation/2 with done status deletes the image for a manual ota_operation",
-         %{device: device} do
-      ota_operation = manual_ota_operation_fixture(device)
+    test "create_managed_ota_operation/2 fails if the Astarte request fails", %{
+      tenant: tenant,
+      device: device
+    } do
+      base_image = base_image_fixture(tenant: tenant)
 
-      update_attrs = %{status: :done, status_code: ""}
+      expect(OTARequest.V1, :update, fn _client, _device_id, _uuid, _url ->
+        {:error, %APIError{status: 503, response: "Cannot push to device"}}
+      end)
 
-      Edgehog.OSManagement.EphemeralImageMock
-      |> expect(:delete, fn tenant_id, ota_operation_id, url ->
+      assert {:error, %Invalid{errors: errors}} =
+               OSManagement.create_managed_ota_operation(
+                 %{device_id: device.id, base_image_url: base_image.url},
+                 tenant: tenant
+               )
+
+      assert [%AstarteAPIError{status: 503, response: "Cannot push to device"}] =
+               errors
+    end
+
+    test "send_update_request/1 succeeds if the Astarte request succeeds", %{
+      tenant: tenant,
+      device: device
+    } do
+      base_image_url = "https://my.bucket.example/ota.bin"
+
+      ota_operation =
+        manual_ota_operation_fixture(
+          device_id: device.id,
+          base_image_url: base_image_url,
+          tenant: tenant
+        )
+
+      device_id = device.device_id
+      ota_operation_id = ota_operation.id
+
+      expect(OTARequest.V1, :update, fn _client, ^device_id, ^ota_operation_id, ^base_image_url ->
+        :ok
+      end)
+
+      assert :ok = OSManagement.send_update_request(ota_operation)
+    end
+
+    test "send_update_request/1 fails if the Astarte request fails", %{
+      tenant: tenant
+    } do
+      ota_operation = manual_ota_operation_fixture(tenant: tenant)
+
+      expect(OTARequest.V1, :update, fn _client, _device_id, _uuid, _fake_url ->
+        {:error, %APIError{status: 503, response: "Cannot push to device"}}
+      end)
+
+      assert {:error, %Invalid{errors: errors}} =
+               OSManagement.send_update_request(ota_operation)
+
+      assert [%AstarteAPIError{status: 503, response: "Cannot push to device"}] =
+               errors
+    end
+
+    test "send_cancel_request/1 succeeds if the Astarte request succeeds", %{
+      tenant: tenant,
+      device: device
+    } do
+      ota_operation =
+        manual_ota_operation_fixture(
+          device_id: device.id,
+          tenant: tenant
+        )
+
+      device_id = device.device_id
+      ota_operation_id = ota_operation.id
+
+      expect(OTARequest.V1, :cancel, fn _client, ^device_id, ^ota_operation_id ->
+        :ok
+      end)
+
+      assert :ok = OSManagement.send_cancel_request(ota_operation)
+    end
+
+    test "send_cancel_request/1 fails if the Astarte request fails", %{
+      tenant: tenant
+    } do
+      ota_operation = manual_ota_operation_fixture(tenant: tenant)
+
+      expect(OTARequest.V1, :cancel, fn _client, _device_id, _uuid ->
+        {:error, %APIError{status: 503, response: "Cannot push to device"}}
+      end)
+
+      assert {:error, %Invalid{errors: errors}} =
+               OSManagement.send_cancel_request(ota_operation)
+
+      assert [%AstarteAPIError{status: 503, response: "Cannot push to device"}] =
+               errors
+    end
+
+    test "update_ota_operation_status/3 with valid data updates the ota_operation", %{
+      tenant: tenant
+    } do
+      ota_operation = manual_ota_operation_fixture(status: :pending, tenant: tenant)
+
+      assert {:ok, %OTAOperation{} = ota_operation} =
+               OSManagement.update_ota_operation_status(ota_operation, :acknowledged)
+
+      assert ota_operation.status == :acknowledged
+    end
+
+    test "update_ota_operation_status/3 with success status deletes the image for a manual ota_operation",
+         %{tenant: tenant} do
+      ota_operation = manual_ota_operation_fixture(tenant: tenant)
+
+      expect(EphemeralImage, :delete, fn tenant_id, ota_operation_id, url ->
         assert tenant_id == ota_operation.tenant_id
         assert ota_operation_id == ota_operation.id
         assert url == ota_operation.base_image_url
@@ -181,20 +210,19 @@ defmodule Edgehog.OSManagementTest do
       end)
 
       assert {:ok, %OTAOperation{} = ota_operation} =
-               OSManagement.update_ota_operation(ota_operation, update_attrs)
+               OSManagement.update_ota_operation_status(ota_operation, :success, %{
+                 status_code: ""
+               })
 
-      assert ota_operation.status == :done
+      assert ota_operation.status == :success
       assert ota_operation.status_code == nil
     end
 
-    test "update_ota_operation/2 with error status deletes the image for a manual ota_operation",
-         %{device: device} do
-      ota_operation = manual_ota_operation_fixture(device)
+    test "update_ota_operation_status/3 with failure status deletes the image for a manual ota_operation",
+         %{tenant: tenant} do
+      ota_operation = manual_ota_operation_fixture(tenant: tenant)
 
-      update_attrs = %{status: :error, status_code: "OTAErrorNetwork"}
-
-      Edgehog.OSManagement.EphemeralImageMock
-      |> expect(:delete, fn tenant_id, ota_operation_id, url ->
+      expect(EphemeralImage, :delete, fn tenant_id, ota_operation_id, url ->
         assert tenant_id == ota_operation.tenant_id
         assert ota_operation_id == ota_operation.id
         assert url == ota_operation.base_image_url
@@ -203,33 +231,118 @@ defmodule Edgehog.OSManagementTest do
       end)
 
       assert {:ok, %OTAOperation{} = ota_operation} =
-               OSManagement.update_ota_operation(ota_operation, update_attrs)
+               OSManagement.update_ota_operation_status(ota_operation, :failure, %{
+                 status_code: "NetworkError"
+               })
 
-      assert ota_operation.status == :error
+      assert ota_operation.status == :failure
       assert ota_operation.status_code == :network_error
     end
 
-    test "update_ota_operation/2 with invalid data returns error changeset", %{device: device} do
-      ota_operation = manual_ota_operation_fixture(device)
+    test "update_ota_operation_status/3 with a non terminal status does not delete the image of a manual ota_operation",
+         %{tenant: tenant} do
+      ota_operation = manual_ota_operation_fixture(tenant: tenant)
 
-      assert {:error, %Ecto.Changeset{}} =
-               OSManagement.update_ota_operation(ota_operation, @invalid_attrs)
+      reject(EphemeralImage, :delete, 3)
 
-      assert ota_operation == OSManagement.get_ota_operation!(ota_operation.id)
+      assert {:ok, %OTAOperation{} = ota_operation} =
+               OSManagement.update_ota_operation_status(ota_operation, :acknowledged)
+
+      assert ota_operation.status == :acknowledged
     end
 
-    test "delete_ota_operation/1 deletes the ota_operation", %{device: device} do
-      ota_operation = manual_ota_operation_fixture(device)
-      assert {:ok, %OTAOperation{}} = OSManagement.delete_ota_operation(ota_operation)
+    test "update_ota_operation_status/3 with success status doesn't delete the image for a managed ota_operation",
+         %{tenant: tenant} do
+      ota_operation = managed_ota_operation_fixture(tenant: tenant)
 
-      assert_raise Ecto.NoResultsError, fn ->
-        OSManagement.get_ota_operation!(ota_operation.id)
-      end
+      reject(EphemeralImage, :delete, 3)
+
+      assert {:ok, %OTAOperation{} = ota_operation} =
+               OSManagement.update_ota_operation_status(ota_operation, :success)
+
+      assert ota_operation.status == :success
     end
 
-    test "change_ota_operation/1 returns a ota_operation changeset", %{device: device} do
-      ota_operation = manual_ota_operation_fixture(device)
-      assert %Ecto.Changeset{} = OSManagement.change_ota_operation(ota_operation)
+    test "update_ota_operation_status/3 with failure status doesn't delete the image for a managed ota_operation",
+         %{tenant: tenant} do
+      ota_operation = managed_ota_operation_fixture(tenant: tenant)
+
+      reject(EphemeralImage, :delete, 3)
+
+      assert {:ok, %OTAOperation{} = ota_operation} =
+               OSManagement.update_ota_operation_status(ota_operation, :failure)
+
+      assert ota_operation.status == :failure
+    end
+
+    test "update_ota_operation_status/3 with success status logs the outcome",
+         %{tenant: tenant} do
+      import ExUnit.CaptureLog
+
+      log_level = Logger.level()
+      Logger.configure(level: :info)
+
+      ota_operation = manual_ota_operation_fixture(tenant: tenant)
+      expect(EphemeralImage, :delete, 1, fn _tenant_id, _ota_operation_id, _url -> :ok end)
+
+      status = "SUCCESS"
+      status_attrs = %{status_code: "", message: "Yey!"}
+
+      {result, log} =
+        with_log(fn ->
+          OSManagement.update_ota_operation_status(ota_operation, status, status_attrs)
+        end)
+
+      assert {:ok, %OTAOperation{} = ota_operation} = result
+
+      assert log =~
+               "OTA operation #{ota_operation.id} on device #{ota_operation.device_id} completed successfully with status code #{ota_operation.status_code} and message: #{ota_operation.message}"
+
+      Logger.configure(level: log_level)
+    end
+
+    test "update_ota_operation_status/3 with failure status logs the outcome",
+         %{tenant: tenant} do
+      import ExUnit.CaptureLog
+
+      log_level = Logger.level()
+      Logger.configure(level: :info)
+
+      ota_operation = manual_ota_operation_fixture(tenant: tenant)
+      expect(EphemeralImage, :delete, 1, fn _tenant_id, _ota_operation_id, _url -> :ok end)
+
+      status = "FAILURE"
+      status_attrs = %{status_code: "SYSTEM_ROLLBACK", message: "Something bad happened"}
+
+      {result, log} =
+        with_log(fn ->
+          OSManagement.update_ota_operation_status(ota_operation, status, status_attrs)
+        end)
+
+      assert {:ok, %OTAOperation{} = ota_operation} = result
+
+      assert log =~
+               "OTA operation #{ota_operation.id} on device #{ota_operation.device_id} failed with status code #{ota_operation.status_code} and message: #{ota_operation.message}"
+
+      Logger.configure(level: log_level)
+    end
+
+    test "mark_ota_operation_as_timed_out!/2 logs the outcome",
+         %{tenant: tenant} do
+      import ExUnit.CaptureLog
+
+      log_level = Logger.level()
+      Logger.configure(level: :info)
+
+      ota_operation = managed_ota_operation_fixture(tenant: tenant)
+
+      {ota_operation, log} =
+        with_log(fn -> OSManagement.mark_ota_operation_as_timed_out!(ota_operation) end)
+
+      assert log =~
+               "OTA operation #{ota_operation.id} on device #{ota_operation.device_id} failed with status code request_timeout and message: "
+
+      Logger.configure(level: log_level)
     end
   end
 end

@@ -1,7 +1,6 @@
-#
 # This file is part of Edgehog.
 #
-# Copyright 2022 SECO Mind Srl
+# Copyright 2022, 2026 SECO Mind Srl
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
@@ -16,14 +15,14 @@
 # limitations under the License.
 #
 # SPDX-License-Identifier: Apache-2.0
-#
 
 defmodule Edgehog.OSManagement.EphemeralImage do
+  @moduledoc false
   @behaviour Edgehog.OSManagement.EphemeralImage.Behaviour
 
   alias Edgehog.OSManagement.Uploaders.EphemeralImage
 
-  @impl true
+  @impl Edgehog.OSManagement.EphemeralImage.Behaviour
   def upload(tenant_id, ota_operation_id, %Plug.Upload{} = upload)
       when is_binary(ota_operation_id) do
     scope = %{tenant_id: tenant_id, ota_operation_id: ota_operation_id}
@@ -34,7 +33,7 @@ defmodule Edgehog.OSManagement.EphemeralImage do
     end
   end
 
-  @impl true
+  @impl Edgehog.OSManagement.EphemeralImage.Behaviour
   def delete(tenant_id, ota_operation_id, url) when is_binary(ota_operation_id) do
     scope = %{tenant_id: tenant_id, ota_operation_id: ota_operation_id}
     EphemeralImage.delete({url, scope})

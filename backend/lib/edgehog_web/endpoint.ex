@@ -1,7 +1,7 @@
 #
 # This file is part of Edgehog.
 #
-# Copyright 2021 SECO Mind Srl
+# Copyright 2021-2026 SECO Mind Srl
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
@@ -20,6 +20,7 @@
 
 defmodule EdgehogWeb.Endpoint do
   use Phoenix.Endpoint, otp_app: :edgehog
+  use AshGraphql.Subscription.Endpoint
 
   # The session will be stored in the cookie and signed,
   # this means its contents can be read but not tampered with.
@@ -29,6 +30,10 @@ defmodule EdgehogWeb.Endpoint do
     key: "_edgehog_key",
     signing_salt: "AfvaMYQN"
   ]
+
+  socket "/socket", EdgehogWeb.GqlSocket,
+    websocket: [connect_info: [:peer_data, :x_headers]],
+    longpoll: [connect_info: [:peer_data, :x_headers]]
 
   plug PlugHeartbeat, path: "/health"
   plug PromEx.Plug, prom_ex_module: Edgehog.PromEx
@@ -43,7 +48,7 @@ defmodule EdgehogWeb.Endpoint do
     at: "/",
     from: :edgehog,
     gzip: false,
-    only: ~w(assets fonts images favicon.ico robots.txt)
+    only: EdgehogWeb.static_paths()
 
   # Code reloading can be explicitly enabled under the
   # :code_reloader configuration of your endpoint.

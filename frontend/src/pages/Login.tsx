@@ -1,36 +1,35 @@
 /*
-  This file is part of Edgehog.
+ * This file is part of Edgehog.
+ *
+ * Copyright 2021-2026 SECO Mind Srl
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *    http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
 
-  Copyright 2021-2022 SECO Mind Srl
-
-  Licensed under the Apache License, Version 2.0 (the "License");
-  you may not use this file except in compliance with the License.
-  You may obtain a copy of the License at
-
-    http://www.apache.org/licenses/LICENSE-2.0
-
-  Unless required by applicable law or agreed to in writing, software
-  distributed under the License is distributed on an "AS IS" BASIS,
-  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-  See the License for the specific language governing permissions and
-  limitations under the License.
-
-  SPDX-License-Identifier: Apache-2.0
-*/
-
+import pick from "lodash/pick";
 import { useCallback, useEffect, useState } from "react";
 import { FormattedMessage, useIntl } from "react-intl";
-import { useLocation } from "react-router";
+import { useLocation, useNavigate } from "react-router-dom";
 import Alert from "react-bootstrap/Alert";
 import Form from "react-bootstrap/Form";
-import _ from "lodash";
 
-import AuthPage from "components/AuthPage";
-import Button from "components/Button";
-import Spinner from "components/Spinner";
-import Stack from "components/Stack";
-import { useAuth } from "contexts/Auth";
-import { useNavigate, Route } from "Navigation";
+import AuthPage from "@/components/auth/auth-page/AuthPage";
+import Button from "@/components/ui/button/Button";
+import Spinner from "@/components/ui/spinner/Spinner";
+import Stack from "@/components/ui/stack/Stack";
+import { useAuth } from "@/contexts/Auth";
 
 interface FormData {
   tenantSlug: string;
@@ -45,37 +44,40 @@ const getInitialFormData = (searchParams: URLSearchParams): FormData => ({
 });
 
 const LoginPage = () => {
-  const location = useLocation();
-  const urlSearchParams = new URLSearchParams(location.search);
+  const { search } = useLocation();
+  const urlSearchParams = new URLSearchParams(search);
   const initialFormData = getInitialFormData(urlSearchParams);
+  const redirectTo = urlSearchParams.get("redirectTo") || "";
+  const shouldAutoLogin = Boolean(
+    initialFormData.tenantSlug && initialFormData.authToken,
+  );
   const [formData, setFormData] = useState<FormData>(initialFormData);
   const [validated, setValidated] = useState(false);
   const [errorFeedback, setErrorFeedback] = useState<React.ReactNode>(null);
-  const [isLoggingIn, setIsLogginIn] = useState(false);
-  const auth = useAuth();
+  const [isLoggingIn, setIsLoggingIn] = useState(shouldAutoLogin);
+  const { login } = useAuth();
   const intl = useIntl();
   const navigate = useNavigate();
 
   const handleLogin = useCallback(
     (formData: FormData) => {
-      setIsLogginIn(true);
-      const authConfig = _.pick(formData, ["tenantSlug", "authToken"]);
+      const session = pick(formData, ["tenantSlug", "authToken"]);
       const persistConfig = formData.keepMeLoggedIn;
-      auth.login(authConfig, persistConfig).then((success) => {
+      login(session, persistConfig).then((success) => {
         if (success) {
-          navigate(Route.devices);
+          navigate(redirectTo, { replace: true });
         } else {
           setErrorFeedback(
             <FormattedMessage
               id="pages.Login.loginErrorFeedback"
               defaultMessage="Could not login, please make sure the credentials are valid."
-            />
+            />,
           );
-          setIsLogginIn(false);
+          setIsLoggingIn(false);
         }
       });
     },
-    [auth, navigate]
+    [login, navigate, redirectTo],
   );
 
   const handleSubmit: React.FormEventHandler<HTMLFormElement> = useCallback(
@@ -86,9 +88,11 @@ const LoginPage = () => {
       if (form.checkValidity() === false) {
         return setValidated(true);
       }
-      handleLogin(formData);
+
+      setIsLoggingIn(true);
+      handleLogin({ ...formData, authToken: formData.authToken.trim() });
     },
-    [formData, handleLogin]
+    [formData, handleLogin],
   );
 
   const handleInputChange: React.ChangeEventHandler<HTMLInputElement> =
@@ -100,12 +104,20 @@ const LoginPage = () => {
     }, []);
 
   useEffect(() => {
-    if (initialFormData.tenantSlug && initialFormData.authToken) {
+    if (shouldAutoLogin) {
       handleLogin(initialFormData);
     }
     // Run once on mount
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  if (shouldAutoLogin && isLoggingIn) {
+    return (
+      <div className="d-flex vh-100 flex-column justify-content-center align-items-center">
+        <Spinner />
+      </div>
+    );
+  }
 
   return (
     <AuthPage>

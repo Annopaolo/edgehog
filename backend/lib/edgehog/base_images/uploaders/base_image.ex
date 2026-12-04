@@ -19,8 +19,10 @@
 #
 
 defmodule Edgehog.BaseImages.Uploaders.BaseImage do
+  @moduledoc false
   use Waffle.Definition
 
+  @async false
   @acl :public_read
   @versions [:original]
 
@@ -43,6 +45,6 @@ defmodule Edgehog.BaseImages.Uploaders.BaseImage do
   end
 
   def filename(_version, {_file, scope}) do
-    scope.version
+    scope.base_image_version
   end
 end

@@ -1,7 +1,6 @@
-#
 # This file is part of Edgehog.
 #
-# Copyright 2021-2022 SECO Mind Srl
+# Copyright 2021-2026 SECO Mind Srl
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
@@ -19,11 +18,9 @@
 #
 
 defmodule EdgehogWeb.Schema.AstarteTypes do
+  @moduledoc false
   use Absinthe.Schema.Notation
   use Absinthe.Relay.Schema.Notation, :modern
-
-  alias EdgehogWeb.Middleware
-  alias EdgehogWeb.Resolvers
 
   @desc """
   Describes hardware-related info of a device.
@@ -52,6 +49,18 @@ defmodule EdgehogWeb.Schema.AstarteTypes do
   object :storage_unit do
     @desc "The label of the storage unit."
     field :label, non_null(:string)
+
+    @desc "Optional path mounted on the device"
+    field :mounts, list_of(:string)
+
+    @desc "Optional name of the storage"
+    field :name, :string
+
+    @desc "Optional filesystem of the storage"
+    field :fstype, :string
+
+    @desc "Optional kind of storage"
+    field :kind, :string
 
     @desc "The total number of bytes of the storage unit."
     field :total_bytes, :integer
@@ -129,149 +138,13 @@ defmodule EdgehogWeb.Schema.AstarteTypes do
     field :timestamp, non_null(:datetime)
   end
 
-  @desc """
-  The current status of the battery.
-  """
-  enum :battery_status do
-    @desc "The battery is charging."
-    value :charging
-    @desc "The battery is discharging."
-    value :discharging
-    @desc "The battery is idle."
-    value :idle
+  @desc "Describes the status of a container on a device."
+  object :container_status do
+    @desc "The identifier of the container."
+    field :id, :string
 
-    @desc """
-    The battery is either in a charging or in an idle state, \
-    since the hardware doesn't allow to distinguish between them.
-    """
-    value :either_idle_or_charging
-    @desc "The battery is in a failed state."
-    value :failure
-    @desc "The battery is removed."
-    value :removed
-    @desc "The battery status cannot be determined."
-    value :unknown
-  end
-
-  @desc "Describes a battery slot of a device."
-  object :battery_slot do
-    @desc "The identifier of the battery slot."
-    field :slot, non_null(:string)
-
-    @desc "Battery level estimated percentage [0.0%-100.0%]"
-    field :level_percentage, :float
-
-    @desc "Battery level measurement absolute error [0.0-100.0]"
-    field :level_absolute_error, :float
-
-    @desc "The current status of the battery."
-    field :status, :battery_status do
-      resolve &Resolvers.Astarte.resolve_battery_status/3
-      middleware Middleware.ErrorHandler
-    end
-  end
-
-  @desc """
-  The current GSM/LTE registration status of the modem.
-  """
-  enum :modem_registration_status do
-    @desc "Not registered, modem is not currently searching a new operator to register to."
-    value :not_registered
-    @desc "Registered, home network."
-    value :registered
-    @desc "Not registered, but modem is currently searching a new operator to register to."
-    value :searching_operator
-    @desc "Registration denied."
-    value :registration_denied
-    @desc "Unknown (e.g. out of GERAN/UTRAN/E-UTRAN coverage)."
-    value :unknown
-    @desc "Registered, roaming."
-    value :registered_roaming
-  end
-
-  @desc """
-  The current access technology of the serving cell.
-  """
-  enum :modem_technology do
-    @desc "GSM."
-    value :gsm
-    @desc "GSM Compact."
-    value :gsm_compact
-    @desc "UTRAN."
-    value :utran
-    @desc "GSM with EGPRS."
-    value :gsm_egprs
-    @desc "UTRAN with HSDPA."
-    value :utran_hsdpa
-    @desc "UTRAN with HSUPA."
-    value :utran_hsupa
-    @desc "UTRAN with HSDPA and HSUPA."
-    value :utran_hsdpa_hsupa
-    @desc "E-UTRAN."
-    value :eutran
-  end
-
-  @desc "Describes a modem of a device."
-  object :modem do
-    @desc "The identifier of the modem."
-    field :slot, non_null(:string)
-    @desc "The operator apn address."
-    field :apn, :string
-    @desc "The modem IMEI code."
-    field :imei, :string
-    @desc "The SIM IMSI code."
-    field :imsi, :string
-    @desc "Carrier operator name."
-    field :carrier, :string
-    @desc "Unique identifier of the cell."
-    field :cell_id, :integer
-    @desc "The cell tower's Mobile Country Code (MCC)."
-    field :mobile_country_code, :integer
-    @desc "The cell tower's Mobile Network Code."
-    field :mobile_network_code, :integer
-    @desc "The Local Area Code."
-    field :local_area_code, :integer
-    @desc "The current registration status of the modem."
-    field :registration_status, :modem_registration_status do
-      resolve &Resolvers.Astarte.resolve_modem_registration_status/3
-      middleware Middleware.ErrorHandler
-    end
-
-    @desc "Signal strength in dBm."
-    field :rssi, :float
-
-    @desc "Access Technology"
-    field :technology, :modem_technology do
-      resolve &Resolvers.Astarte.resolve_modem_technology/3
-      middleware Middleware.ErrorHandler
-    end
-  end
-
-  @desc """
-  The connection technology of the network interface.
-  """
-  enum :network_interface_technology do
-    @desc "Ethernet."
-    value :ethernet
-    @desc "Bluetooth."
-    value :bluetooth
-    @desc "Cellular."
-    value :cellular
-    @desc "WiFi."
-    value :wifi
-  end
-
-  @desc "Describes a network interface of a device."
-  object :network_interface do
-    @desc "The identifier of the network interface."
-    field :name, non_null(:string)
-    @desc "The normalized physical address."
-    field :mac_address, :string
-    @desc "Connection Technology"
-    field :technology, :network_interface_technology do
-      resolve &Resolvers.Astarte.resolve_network_interface_technology/3
-      middleware Middleware.ErrorHandler
-    end
+    @desc "The status of the container."
+    field :status, :string
   end
 
   @desc "Describes an Edgehog runtime."
@@ -289,34 +162,140 @@ defmodule EdgehogWeb.Schema.AstarteTypes do
     field :url, :string
   end
 
-  @desc "Led behavior"
-  enum :led_behavior do
-    @desc "Blink for 60 seconds."
-    value :blink
-    @desc "Double blink for 60 seconds."
-    value :double_blink
-    @desc "Slow blink for 60 seconds."
-    value :slow_blink
+  @desc "Supported file transfer target kinds."
+  enum :file_transfer_target do
+    value :storage, description: "Persist file on device storage"
+    value :streaming, description: "Process file without storing"
+    value :filesystem, description: "Persist file on device filesystem"
   end
 
-  object :astarte_mutations do
-    @desc "Sets led behavior."
-    payload field :set_led_behavior do
-      input do
-        @desc "The GraphQL ID (not the Astarte Device ID) of the target device"
-        field :device_id, non_null(:id)
+  @desc "Supported encodings for file transfer targets."
+  object :file_transfer_target_capabilities do
+    @desc "Supported encodings for storage transfers."
+    field :storage, list_of(:string)
 
-        @desc "The led behavior"
-        field :behavior, non_null(:led_behavior)
+    @desc "Supported encodings for filesystem transfers."
+    field :filesystem, list_of(:string)
+
+    @desc "Supported encodings for streaming transfers."
+    field :streaming, list_of(:string)
+  end
+
+  @desc "Describes file transfer capabilities supported by the device."
+  object :file_transfer_capabilities do
+    @desc "Whether UNIX permissions and ownership are supported."
+    field :unix_permissions, :boolean
+
+    @desc "File transfer capabilities for server-to-device transfers."
+    field :server_to_device, :file_transfer_target_capabilities
+
+    @desc "File transfer capabilities for device-to-server transfers."
+    field :device_to_server, :file_transfer_target_capabilities
+  end
+
+  @desc "Describe the available images on the device."
+  object :image_status do
+    @desc "The image resource id."
+    field :id, :string
+
+    @desc "Whether the image is pulled or not."
+    field :pulled, :boolean
+
+    @desc "The status of the image."
+    field :status, :string do
+      resolve fn image, _, _ ->
+        status =
+          case image.status do
+            nil -> nil
+            value -> value |> Atom.to_string() |> Macro.camelize()
+          end
+
+        {:ok, status}
       end
-
-      output do
-        @desc "The resulting led behavior."
-        field :behavior, non_null(:led_behavior)
-      end
-
-      middleware Absinthe.Relay.Node.ParseIDs, device_id: :device
-      resolve &Resolvers.Astarte.set_led_behavior/2
     end
+
+    @desc "The Docker image id."
+    field :image_id, :string
+
+    @desc "The repository tags associated with the image."
+    field :repo_tags, list_of(:string)
+
+    @desc "The repository digests associated with the image."
+    field :repo_digests, list_of(:string)
+
+    @desc "Total size of the image in bytes"
+    field :size, :integer
+  end
+
+  @desc "Describes the status of a deployment on a device."
+  object :deployment_status do
+    @desc "The deployment id."
+    field :id, :string
+
+    @desc "The deployment status, can be :stopped or :started"
+    field :status, :string
+  end
+
+  @desc "Describes the status of a volume on a device."
+  object :volume_status do
+    @desc "The volume id."
+    field :id, :string
+
+    @desc "The volume status, whether it was created or not."
+    field :created, :boolean
+  end
+
+  @desc "Describe the available networks on the device."
+  object :network_status do
+    @desc "The network id."
+    field :id, :string
+
+    @desc "Whether the network has been created."
+    field :created, :boolean
+  end
+
+  @desc "Describe the available device mappings on the device."
+  object :device_mapping_status do
+    @desc "The device mapping id."
+    field :id, :string
+
+    @desc "Whether the device referenced in the mapping is present or not."
+    field :present, :boolean
+  end
+
+  @desc "Describe the available device requests on the device."
+  object :device_request_status do
+    @desc "The device request id."
+    field :id, :string
+
+    @desc "Whether the device referenced in the request is present or not."
+    field :present, :boolean
+  end
+
+  @desc "Describe the available file binds on the device."
+  object :file_bind_status do
+    @desc "The file bind id."
+    field :id, :string
+
+    @desc "The target file id."
+    field :target_id, :string
+
+    @desc "The id of the deployment the file bind belongs to."
+    field :deployment_id, :string
+
+    @desc "The target file type."
+    field :target_type, :string
+
+    @desc "Where the file is mounted onto the container."
+    field :mountpoint, :string
+
+    @desc "The binding options."
+    field :options, :string
+  end
+
+  @desc "Describe the available env files on the device."
+  object :env_file_status do
+    @desc "The env file id."
+    field :id, :string
   end
 end

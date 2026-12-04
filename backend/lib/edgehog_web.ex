@@ -1,7 +1,6 @@
-#
 # This file is part of Edgehog.
 #
-# Copyright 2021 SECO Mind Srl
+# Copyright 2021-2026 SECO Mind Srl
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
@@ -16,7 +15,6 @@
 # limitations under the License.
 #
 # SPDX-License-Identifier: Apache-2.0
-#
 
 defmodule EdgehogWeb do
   @moduledoc """
@@ -36,14 +34,18 @@ defmodule EdgehogWeb do
   below. Instead, define any helper function in modules
   and import those modules here.
   """
+  def static_paths, do: ~w(assets fonts images favicon.ico robots.txt)
 
   def controller do
     quote do
-      use Phoenix.Controller, namespace: EdgehogWeb
+      use Gettext, backend: EdgehogWeb.Gettext
+      use Phoenix.Controller, formats: [json: "View"]
 
       import Plug.Conn
-      import EdgehogWeb.Gettext
+
       alias EdgehogWeb.Router.Helpers, as: Routes
+
+      unquote(verified_routes())
     end
   end
 
@@ -66,26 +68,38 @@ defmodule EdgehogWeb do
     quote do
       use Phoenix.Router
 
-      import Plug.Conn
       import Phoenix.Controller
+      import Plug.Conn
     end
   end
 
   def channel do
     quote do
+      use Gettext, backend: EdgehogWeb.Gettext
       use Phoenix.Channel
-      import EdgehogWeb.Gettext
     end
   end
 
   defp view_helpers do
     quote do
+      use Gettext, backend: EdgehogWeb.Gettext
+
+      import EdgehogWeb.ErrorHelpers
       # Import basic rendering functionality (render, render_layout, etc)
       import Phoenix.View
 
-      import EdgehogWeb.ErrorHelpers
-      import EdgehogWeb.Gettext
       alias EdgehogWeb.Router.Helpers, as: Routes
+
+      unquote(verified_routes())
+    end
+  end
+
+  def verified_routes do
+    quote do
+      use Phoenix.VerifiedRoutes,
+        endpoint: EdgehogWeb.Endpoint,
+        router: EdgehogWeb.Router,
+        statics: EdgehogWeb.static_paths()
     end
   end
 

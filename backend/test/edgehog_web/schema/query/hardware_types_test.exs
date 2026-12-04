@@ -1,7 +1,7 @@
 #
 # This file is part of Edgehog.
 #
-# Copyright 2021 SECO Mind Srl
+# Copyright 2021 - 2026 SECO Mind Srl
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
@@ -19,53 +19,137 @@
 #
 
 defmodule EdgehogWeb.Schema.Query.HardwareTypesTest do
-  use EdgehogWeb.ConnCase
+  use EdgehogWeb.GraphqlCase, async: true
 
   import Edgehog.DevicesFixtures
 
-  alias Edgehog.Devices.{
-    HardwareType,
-    HardwareTypePartNumber
-  }
+  describe "hardwareTypes query" do
+    test "returns empty hardware types", %{tenant: tenant} do
+      assert [] == [tenant: tenant] |> hardware_types_query() |> extract_result!()
+    end
 
-  describe "hardwareTypes field" do
-    @query """
-    {
-      hardwareTypes {
-        name
-        handle
-        partNumbers
+    test "returns hardware types if they're present", %{tenant: tenant} do
+      fixture =
+        [tenant: tenant]
+        |> hardware_type_fixture()
+        |> Ash.load!(:part_number_strings)
+
+      assert [hardware_type] =
+               [tenant: tenant] |> hardware_types_query() |> extract_result!() |> extract_nodes!()
+
+      assert hardware_type["name"] == fixture.name
+      assert hardware_type["handle"] == fixture.handle
+      assert length(hardware_type["partNumbers"]["edges"]) == length(fixture.part_number_strings)
+
+      part_numbers = extract_nodes!(hardware_type["partNumbers"]["edges"])
+
+      Enum.each(fixture.part_number_strings, fn pn ->
+        assert(%{"partNumber" => pn} in part_numbers)
+      end)
+    end
+
+    test "allows filtering", %{tenant: tenant} do
+      _ = hardware_type_fixture(tenant: tenant, handle: "foo")
+      _ = hardware_type_fixture(tenant: tenant, handle: "bar", part_numbers: ["123-bar"])
+      _ = hardware_type_fixture(tenant: tenant, handle: "baz")
+
+      filter = %{
+        "or" => [
+          %{"handle" => %{"eq" => "foo"}},
+          %{"partNumbers" => %{"partNumber" => %{"eq" => "123-bar"}}}
+        ]
       }
-    }
-    """
-    test "returns empty hardware types", %{conn: conn, api_path: api_path} do
-      conn = get(conn, api_path, query: @query)
 
-      assert json_response(conn, 200) == %{
-               "data" => %{
-                 "hardwareTypes" => []
+      assert hardware_types =
+               [tenant: tenant, filter: filter]
+               |> hardware_types_query()
+               |> extract_result!()
+               |> extract_nodes!()
+
+      assert length(hardware_types) == 2
+      assert "foo" in Enum.map(hardware_types, & &1["handle"])
+      assert "bar" in Enum.map(hardware_types, & &1["handle"])
+      refute "baz" in Enum.map(hardware_types, & &1["handle"])
+    end
+
+    test "allows sorting", %{tenant: tenant} do
+      _ = hardware_type_fixture(tenant: tenant, handle: "3")
+      _ = hardware_type_fixture(tenant: tenant, handle: "2")
+      _ = hardware_type_fixture(tenant: tenant, handle: "1")
+
+      sort = [
+        %{"field" => "HANDLE", "order" => "ASC"}
+      ]
+
+      assert hardware_types =
+               [tenant: tenant, sort: sort]
+               |> hardware_types_query()
+               |> extract_result!()
+               |> extract_nodes!()
+
+      assert [
+               %{"handle" => "1"},
+               %{"handle" => "2"},
+               %{"handle" => "3"}
+             ] = hardware_types
+    end
+  end
+
+  defp hardware_types_query(opts) do
+    default_document =
+      """
+      query HardwareTypes($filter: HardwareTypeFilterInput, $sort: [HardwareTypeSortInput]) {
+        hardwareTypes(filter: $filter, sort: $sort) {
+          edges {
+            node {
+              name
+              handle
+              partNumbers {
+                edges {
+                  node {
+                    partNumber
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+      """
+
+    {tenant, opts} = Keyword.pop!(opts, :tenant)
+    document = Keyword.get(opts, :document, default_document)
+
+    variables =
+      %{
+        "filter" => opts[:filter] || %{},
+        "sort" => opts[:sort] || []
+      }
+
+    Absinthe.run!(document, EdgehogWeb.Schema,
+      variables: variables,
+      context: %{tenant: tenant, actor: %{}}
+    )
+  end
+
+  defp extract_result!(result) do
+    refute :errors in Map.keys(result)
+    refute "errors" in Map.keys(result[:data])
+
+    assert %{
+             data: %{
+               "hardwareTypes" => %{
+                 "edges" => hardware_types
                }
              }
-    end
+           } = result
 
-    test "returns hardware types if they're present", %{conn: conn, api_path: api_path} do
-      %HardwareType{
-        name: name,
-        handle: handle,
-        part_numbers: [%HardwareTypePartNumber{part_number: part_number}]
-      } = hardware_type_fixture()
+    assert hardware_types
 
-      conn = get(conn, api_path, query: @query)
+    hardware_types
+  end
 
-      assert %{
-               "data" => %{
-                 "hardwareTypes" => [hardware_type]
-               }
-             } = json_response(conn, 200)
-
-      assert hardware_type["name"] == name
-      assert hardware_type["handle"] == handle
-      assert hardware_type["partNumbers"] == [part_number]
-    end
+  defp extract_nodes!(data) do
+    Enum.map(data, &Map.fetch!(&1, "node"))
   end
 end

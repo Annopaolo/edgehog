@@ -1,131 +1,164 @@
-/*
-  This file is part of Edgehog.
+// This file is part of Edgehog.
+//
+// Copyright 2023 - 2026 SECO Mind Srl
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//    http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+//
+// SPDX-License-Identifier: Apache-2.0
 
-  Copyright 2023 SECO Mind Srl
-
-  Licensed under the Apache License, Version 2.0 (the "License");
-  you may not use this file except in compliance with the License.
-  You may obtain a copy of the License at
-
-    http://www.apache.org/licenses/LICENSE-2.0
-
-  Unless required by applicable law or agreed to in writing, software
-  distributed under the License is distributed on an "AS IS" BASIS,
-  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-  See the License for the specific language governing permissions and
-  limitations under the License.
-
-  SPDX-License-Identifier: Apache-2.0
-*/
-
-import React, { useEffect, useMemo } from "react";
+import { useMemo, useState } from "react";
 import { useForm } from "react-hook-form";
 import { FormattedMessage } from "react-intl";
-import { yupResolver } from "@hookform/resolvers/yup";
+import { graphql, useFragment } from "react-relay/hooks";
+import { zodResolver } from "@hookform/resolvers/zod";
 
-import Button from "components/Button";
-import Col from "components/Col";
-import Form from "components/Form";
-import Row from "components/Row";
-import Spinner from "components/Spinner";
-import Stack from "components/Stack";
-import { baseImageStartingVersionRequirementSchema, yup } from "forms";
+import Button from "@/components/ui/button/Button";
+import Form from "@/components/ui/form/Form";
+import Spinner from "@/components/ui/spinner/Spinner";
+import Stack from "@/components/ui/stack/Stack";
+import { FormRow } from "@/components/ui/form-row/FormRow";
+import FormFeedback from "@/forms/FormFeedback";
 
-const FormRow = ({
-  id,
-  label,
-  children,
-}: {
-  id: string;
-  label: React.ReactNode;
-  children: React.ReactNode;
-}) => (
-  <Form.Group as={Row} controlId={id}>
-    <Form.Label column sm={3}>
-      {label}
-    </Form.Label>
-    <Col sm={9}>{children}</Col>
-  </Form.Group>
-);
+import type { UpdateBaseImage_BaseImageFragment$key } from "@/api/__generated__/UpdateBaseImage_BaseImageFragment.graphql";
+import type {
+  UpdateBaseImage_OptionsFragment$key,
+  UpdateBaseImage_OptionsFragment$data,
+} from "@/api/__generated__/UpdateBaseImage_OptionsFragment.graphql";
+import {
+  BaseImageUpdateFormData,
+  baseImageUpdateSchema,
+} from "@/forms/validation";
 
-type BaseImageData = {
-  baseImageCollection: {
-    name: string;
-  };
-  version: string;
-  url: string;
-  startingVersionRequirement: string | null;
-  releaseDisplayName: string | null;
-  description: string | null;
-};
+const UPDATE_BASE_IMAGE_FRAGMENT = graphql`
+  fragment UpdateBaseImage_BaseImageFragment on BaseImage {
+    version
+    url
+    startingVersionRequirement
+    localizedReleaseDisplayNames {
+      value
+      languageTag
+    }
+    localizedDescriptions {
+      value
+      languageTag
+    }
+    baseImageCollection {
+      name
+    }
+  }
+`;
 
-type FormData = {
-  baseImageCollection: string;
-  version: string;
-  startingVersionRequirement: string;
-  releaseDisplayName: string;
-  description: string;
+const UPDATE_BASE_IMAGE_OPTIONS_FRAGMENT = graphql`
+  fragment UpdateBaseImage_OptionsFragment on RootQueryType {
+    tenantInfo {
+      defaultLocale
+    }
+  }
+`;
+
+type LocalizedAttribute = {
+  languageTag: string;
+  value: string;
 };
 
 type BaseImageChanges = {
   startingVersionRequirement: string;
-  releaseDisplayName: {
-    locale: string;
-    text: string;
-  };
-  description: {
-    locale: string;
-    text: string;
-  };
+  localizedDescriptions: LocalizedAttribute[];
+  localizedReleaseDisplayNames: LocalizedAttribute[];
 };
 
-const baseImageSchema = yup
-  .object({
-    startingVersionRequirement: baseImageStartingVersionRequirementSchema,
-    releaseDisplayName: yup.string(),
-    description: yup.string(),
-  })
-  .required();
+type Locale =
+  UpdateBaseImage_OptionsFragment$data["tenantInfo"]["defaultLocale"];
+
+const getLocalizedAttributeValueByLocale = (
+  localizedAttributes: null | readonly LocalizedAttribute[],
+  locale: Locale,
+): string => {
+  if (!localizedAttributes || localizedAttributes.length === 0) {
+    return "";
+  }
+  const localizedAttribute = localizedAttributes.find(
+    ({ languageTag }) => languageTag === locale,
+  );
+  return localizedAttribute ? localizedAttribute.value : "";
+};
 
 const transformOutputData = (
   locale: string,
-  data: FormData
+  data: BaseImageUpdateFormData,
 ): BaseImageChanges => ({
   startingVersionRequirement: data.startingVersionRequirement,
-  releaseDisplayName: {
-    locale,
-    text: data.releaseDisplayName,
-  },
-  description: {
-    locale,
-    text: data.description,
-  },
+  localizedDescriptions: [
+    {
+      languageTag: locale,
+      value: data.description,
+    },
+  ],
+  localizedReleaseDisplayNames: [
+    {
+      languageTag: locale,
+      value: data.releaseDisplayName,
+    },
+  ],
 });
 
 type UpdateBaseImageProps = {
-  baseImage: BaseImageData;
-  locale: string;
+  baseImageRef: UpdateBaseImage_BaseImageFragment$key;
+  optionsRef: UpdateBaseImage_OptionsFragment$key;
   isLoading?: boolean;
   onSubmit: (data: BaseImageChanges) => void;
   onDelete: () => void;
 };
 
 const UpdateBaseImage = ({
-  baseImage,
-  locale,
+  baseImageRef,
+  optionsRef,
   isLoading = false,
   onSubmit,
   onDelete,
 }: UpdateBaseImageProps) => {
-  const defaultValues = useMemo(
+  const baseImage = useFragment(UPDATE_BASE_IMAGE_FRAGMENT, baseImageRef);
+  const {
+    tenantInfo: { defaultLocale: locale },
+  } = useFragment(UPDATE_BASE_IMAGE_OPTIONS_FRAGMENT, optionsRef);
+
+  const baseImageCollection = baseImage.baseImageCollection.name;
+  const version = baseImage.version;
+  const startingVersionRequirement = baseImage.startingVersionRequirement || "";
+  const releaseDisplayName = getLocalizedAttributeValueByLocale(
+    baseImage.localizedReleaseDisplayNames,
+    locale,
+  );
+  const description = getLocalizedAttributeValueByLocale(
+    baseImage.localizedDescriptions,
+    locale,
+  );
+
+  const defaultValues = useMemo<BaseImageUpdateFormData>(
     () => ({
-      baseImageCollection: baseImage.baseImageCollection.name,
-      version: baseImage.version,
-      startingVersionRequirement: baseImage.startingVersionRequirement || "",
-      releaseDisplayName: baseImage.releaseDisplayName || "",
-      description: baseImage.description || "",
+      baseImageCollection,
+      version,
+      startingVersionRequirement,
+      releaseDisplayName,
+      description,
     }),
-    [baseImage]
+    [
+      baseImageCollection,
+      version,
+      startingVersionRequirement,
+      releaseDisplayName,
+      description,
+    ],
   );
 
   const {
@@ -133,20 +166,23 @@ const UpdateBaseImage = ({
     handleSubmit,
     formState: { errors, isDirty },
     reset,
-  } = useForm<FormData>({
+  } = useForm<BaseImageUpdateFormData>({
     mode: "onTouched",
     defaultValues,
-    resolver: yupResolver(baseImageSchema),
+    resolver: zodResolver(baseImageUpdateSchema),
   });
 
-  useEffect(() => {
+  const [prevDefaultValues, setPrevDefaultValues] = useState(defaultValues);
+  if (prevDefaultValues !== defaultValues) {
     reset(defaultValues);
-  }, [reset, defaultValues]);
+    setPrevDefaultValues(defaultValues);
+  }
 
-  const onFormSubmit = (data: FormData) =>
+  const onFormSubmit = (data: BaseImageUpdateFormData) =>
     onSubmit(transformOutputData(locale, data));
 
   const canSubmit = !isLoading && isDirty;
+  const canReset = isDirty && !isLoading;
 
   return (
     <form onSubmit={handleSubmit(onFormSubmit)}>
@@ -160,11 +196,7 @@ const UpdateBaseImage = ({
             />
           }
         >
-          <Form.Control
-            {...register("baseImageCollection")}
-            plaintext
-            readOnly
-          />
+          <Form.Control value={baseImageCollection} plaintext readOnly />
         </FormRow>
         <FormRow
           id="update-base-image-form-file"
@@ -197,7 +229,7 @@ const UpdateBaseImage = ({
             />
           }
         >
-          <Form.Control {...register("version")} plaintext readOnly />
+          <Form.Control value={version} plaintext readOnly />
         </FormRow>
         <FormRow
           id="update-base-image-form-starting-version-requirement"
@@ -212,13 +244,7 @@ const UpdateBaseImage = ({
             {...register("startingVersionRequirement")}
             isInvalid={!!errors.startingVersionRequirement}
           />
-          <Form.Control.Feedback type="invalid">
-            {errors.startingVersionRequirement?.message && (
-              <FormattedMessage
-                id={errors.startingVersionRequirement?.message}
-              />
-            )}
-          </Form.Control.Feedback>
+          <FormFeedback feedback={errors.startingVersionRequirement?.message} />
         </FormRow>
         <FormRow
           id="update-base-image-form-release-display-name"
@@ -248,28 +274,40 @@ const UpdateBaseImage = ({
         >
           <Form.Control as="textarea" {...register("description")} />
         </FormRow>
-        <div className="d-flex justify-content-end align-items-center">
-          <Stack direction="horizontal" gap={3}>
-            <Button variant="primary" type="submit" disabled={!canSubmit}>
-              {isLoading && <Spinner size="sm" className="me-2" />}
-              <FormattedMessage
-                id="forms.UpdateBaseImage.submitButton"
-                defaultMessage="Update"
-              />
-            </Button>
-            <Button variant="danger" onClick={onDelete}>
-              <FormattedMessage
-                id="forms.UpdateBaseImage.deleteButton"
-                defaultMessage="Delete"
-              />
-            </Button>
-          </Stack>
-        </div>
+        <Stack
+          direction="horizontal"
+          gap={3}
+          className="justify-content-end align-items-center"
+        >
+          <Button variant="primary" type="submit" disabled={!canSubmit}>
+            {isLoading && <Spinner size="sm" className="me-2" />}
+            <FormattedMessage
+              id="forms.UpdateBaseImage.submitButton"
+              defaultMessage="Update"
+            />
+          </Button>
+          <Button
+            variant="secondary"
+            disabled={!canReset}
+            onClick={() => reset()}
+          >
+            <FormattedMessage
+              id="forms.UpdateBaseImage.resetButton"
+              defaultMessage="Reset"
+            />
+          </Button>
+          <Button variant="danger" onClick={onDelete}>
+            <FormattedMessage
+              id="forms.UpdateBaseImage.deleteButton"
+              defaultMessage="Delete"
+            />
+          </Button>
+        </Stack>
       </Stack>
     </form>
   );
 };
 
-export type { BaseImageData, BaseImageChanges };
+export type { BaseImageChanges };
 
 export default UpdateBaseImage;

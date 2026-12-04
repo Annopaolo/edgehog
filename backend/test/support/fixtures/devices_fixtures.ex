@@ -1,7 +1,7 @@
 #
 # This file is part of Edgehog.
 #
-# Copyright 2021-2023 SECO Mind Srl
+# Copyright 2021-2026 SECO Mind Srl
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
@@ -25,8 +25,9 @@ defmodule Edgehog.DevicesFixtures do
   """
 
   alias Edgehog.AstarteFixtures
-  alias Edgehog.Devices.Device
-  alias Edgehog.Repo
+  alias Edgehog.BaseImages.BaseImage
+  alias Edgehog.Containers.Release
+  alias Edgehog.Tenants.Tenant
 
   @doc """
   Generate a unique hardware_type handle.
@@ -59,54 +60,136 @@ defmodule Edgehog.DevicesFixtures do
   def unique_system_model_part_number, do: "1234-rev#{System.unique_integer([:positive])}"
 
   @doc """
+  Generate a %Devices.SystemModelPartNumber{}.
+  """
+  def system_model_part_number_fixture(opts \\ []) do
+    {tenant, opts} = Keyword.pop!(opts, :tenant)
+
+    params =
+      Enum.into(opts, %{
+        part_number: unique_system_model_part_number()
+      })
+
+    Edgehog.Devices.SystemModelPartNumber
+    |> Ash.Changeset.for_create(:create, params, tenant: tenant)
+    |> Ash.create!()
+  end
+
+  @doc """
   Generate a %Devices.Device{}.
   """
-  def device_fixture(realm, attrs \\ %{}) do
-    # The Devices context does not (currently) have a create functions since devices are always
-    # created by Astarte, so we directly call Repo functions passing attrs as-is and preloading
-    # what gets usually preloaded in %Devices.Device{}
-    attrs = Enum.into(attrs, %{})
+  def device_fixture(opts \\ []) do
+    {tenant, opts} = Keyword.pop!(opts, :tenant)
 
-    %Device{
-      realm_id: realm.id,
-      device_id: AstarteFixtures.random_device_id(),
-      name: "some name"
-    }
-    |> Map.merge(attrs)
-    |> Repo.insert!()
-    |> Edgehog.Devices.preload_defaults_for_device()
+    {realm_id, opts} =
+      Keyword.pop_lazy(opts, :realm_id, fn ->
+        tenant = Ash.get!(Tenant, tenant, tenant: tenant, load: :realm)
+
+        if tenant.realm == nil,
+          do: AstarteFixtures.realm_fixture(tenant: tenant).id,
+          else: tenant.realm.id
+      end)
+
+    default_device_id = AstarteFixtures.random_device_id()
+
+    params =
+      Enum.into(opts, %{device_id: default_device_id, name: default_device_id, realm_id: realm_id})
+
+    Edgehog.Devices.Device
+    |> Ash.Changeset.for_create(:create, params, tenant: tenant)
+    |> Ash.create!()
+  end
+
+  @doc """
+  Generate a %Devices.Device{} compatible with a specific %BaseImages.BaseImage{}, passed as argument.
+  """
+  def device_fixture_compatible_with_base_image(opts \\ []) do
+    {base_image_id, opts} = Keyword.pop!(opts, :base_image_id)
+
+    base_image =
+      Ash.get!(BaseImage, base_image_id,
+        load: [base_image_collection: [system_model: [part_numbers: :part_number]]],
+        tenant: opts[:tenant]
+      )
+
+    [%{part_number: part_number} | _] = base_image.base_image_collection.system_model.part_numbers
+
+    opts
+    |> Keyword.put(:part_number, part_number)
+    |> device_fixture()
+  end
+
+  @doc """
+  Generate a %Devices.Device{} compatible with a specific %Containers.Release{}, passed as argument.
+  """
+  def device_fixture_compatible_with_release(opts \\ []) do
+    {release_id, opts} = Keyword.pop!(opts, :release_id)
+    tenant = Keyword.get(opts, :tenant)
+
+    part_number =
+      Release
+      |> Ash.get!(release_id, load: [system_models: [part_numbers: :part_number]], tenant: tenant)
+      |> Map.get(:system_models, [])
+      |> Enum.random()
+      |> Map.get(:part_numbers, [])
+      |> Enum.random()
+      |> Map.get(:part_number, [])
+
+    opts
+    |> Keyword.put(:part_number, part_number)
+    |> device_fixture()
   end
 
   @doc """
   Generate a hardware_type.
   """
-  def hardware_type_fixture(attrs \\ %{}) do
-    {:ok, hardware_type} =
-      attrs
-      |> Enum.into(%{
+  def hardware_type_fixture(opts \\ []) do
+    {tenant, opts} = Keyword.pop!(opts, :tenant)
+
+    params =
+      Enum.into(opts, %{
         handle: unique_hardware_type_handle(),
         name: unique_hardware_type_name(),
         part_numbers: [unique_hardware_type_part_number()]
       })
-      |> Edgehog.Devices.create_hardware_type()
 
-    hardware_type
+    Edgehog.Devices.HardwareType
+    |> Ash.Changeset.for_create(:create, params, tenant: tenant)
+    |> Ash.create!()
   end
 
   @doc """
   Generate a system_model.
   """
-  def system_model_fixture(hardware_type, attrs \\ %{}) do
-    attrs =
-      attrs
-      |> Enum.into(%{
+  def system_model_fixture(opts \\ []) do
+    {tenant, opts} = Keyword.pop!(opts, :tenant)
+
+    {hardware_type_id, opts} =
+      Keyword.pop_lazy(opts, :hardware_type_id, fn ->
+        [tenant: tenant]
+        |> hardware_type_fixture()
+        |> Map.fetch!(:id)
+      end)
+
+    params =
+      Enum.into(opts, %{
         handle: unique_system_model_handle(),
         name: unique_system_model_name(),
-        part_numbers: [unique_system_model_part_number()]
+        part_numbers: [unique_system_model_part_number()],
+        hardware_type_id: hardware_type_id
       })
 
-    {:ok, system_model} = Edgehog.Devices.create_system_model(hardware_type, attrs)
+    Edgehog.Devices.SystemModel
+    |> Ash.Changeset.for_create(:create, params, tenant: tenant)
+    |> Ash.create!()
+  end
 
-    system_model
+  @doc """
+  Adds tags to a %Devices.Device{}
+  """
+  def add_tags(device, tags) do
+    device
+    |> Ash.Changeset.for_update(:add_tags, %{tags: tags})
+    |> Ash.update!()
   end
 end

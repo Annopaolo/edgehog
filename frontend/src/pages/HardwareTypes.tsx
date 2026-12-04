@@ -1,52 +1,134 @@
-/*
-  This file is part of Edgehog.
+// This file is part of Edgehog.
+//
+// Copyright 2021-2026 SECO Mind Srl
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//    http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+//
+// SPDX-License-Identifier: Apache-2.0
 
-  Copyright 2021 SECO Mind Srl
-
-  Licensed under the Apache License, Version 2.0 (the "License");
-  you may not use this file except in compliance with the License.
-  You may obtain a copy of the License at
-
-    http://www.apache.org/licenses/LICENSE-2.0
-
-  Unless required by applicable law or agreed to in writing, software
-  distributed under the License is distributed on an "AS IS" BASIS,
-  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-  See the License for the specific language governing permissions and
-  limitations under the License.
-
-  SPDX-License-Identifier: Apache-2.0
-*/
-
-import { Suspense, useEffect, useMemo } from "react";
-import { FormattedMessage } from "react-intl";
+import { Suspense, useCallback, useEffect, useState } from "react";
 import { ErrorBoundary } from "react-error-boundary";
-import graphql from "babel-plugin-relay/macro";
+import { FormattedMessage } from "react-intl";
+import type { PreloadedQuery } from "react-relay/hooks";
 import {
+  graphql,
+  usePaginationFragment,
   usePreloadedQuery,
   useQueryLoader,
-  PreloadedQuery,
 } from "react-relay/hooks";
+import { Card } from "react-bootstrap";
 
-import type { HardwareTypes_getHardwareTypes_Query } from "api/__generated__/HardwareTypes_getHardwareTypes_Query.graphql";
-import Button from "components/Button";
-import Center from "components/Center";
-import HardwareTypesTable from "components/HardwareTypesTable";
-import Page from "components/Page";
-import Result from "components/Result";
-import Spinner from "components/Spinner";
-import { Link, Route } from "Navigation";
+import type { HardwareTypes_getHardwareTypes_Query } from "@/api/__generated__/HardwareTypes_getHardwareTypes_Query.graphql";
+import { HardwareTypes_HardwareTypesFragment$key } from "@/api/__generated__/HardwareTypes_HardwareTypesFragment.graphql";
+import { HardwareTypes_PaginationQuery } from "@/api/__generated__/HardwareTypes_PaginationQuery.graphql";
+
+import Button from "@/components/ui/button/Button";
+import Center from "@/components/ui/center/Center";
+import HardwareTypesTable from "@/components/fleet/hardware-types/hardware-types-table/HardwareTypesTable";
+import Page from "@/components/ui/page/Page";
+import Spinner from "@/components/ui/spinner/Spinner";
+import { RECORDS_TO_LOAD_FIRST } from "@/constants";
+import useRelayConnectionPagination from "@/hooks/useRelayConnectionPagination";
+import { Link, Route } from "@/Navigation";
 
 const GET_HARDWARE_TYPES_QUERY = graphql`
-  query HardwareTypes_getHardwareTypes_Query {
-    hardwareTypes {
-      id
-      handle
-      name
-      partNumbers
+  query HardwareTypes_getHardwareTypes_Query(
+    $first: Int
+    $after: String
+    $filter: HardwareTypeFilterInput = {}
+  ) {
+    hardwareTypes(first: $first, after: $after, filter: $filter) {
+      count
+    }
+    ...HardwareTypes_HardwareTypesFragment
+  }
+`;
+
+/* eslint-disable relay/unused-fields */
+const HARDWARE_TYPES_FRAGMENT = graphql`
+  fragment HardwareTypes_HardwareTypesFragment on RootQueryType
+  @refetchable(queryName: "HardwareTypes_PaginationQuery") {
+    hardwareTypes(first: $first, after: $after, filter: $filter)
+      @connection(key: "HardwareTypes_hardwareTypes") {
+      edges {
+        node {
+          __typename
+        }
+      }
+      ...HardwareTypesTable_HardwareTypeEdgeFragment
     }
   }
 `;
+
+interface HardwareTypesLayoutContainerProps {
+  hardwareTypesData: HardwareTypes_getHardwareTypes_Query["response"];
+  searchText: string;
+  onSearchChange: (text: string) => void;
+}
+const HardwareTypesLayoutContainer = ({
+  hardwareTypesData,
+  searchText,
+  onSearchChange,
+}: HardwareTypesLayoutContainerProps) => {
+  const { data, loadNext, hasNext, isLoadingNext, refetch } =
+    usePaginationFragment<
+      HardwareTypes_PaginationQuery,
+      HardwareTypes_HardwareTypesFragment$key
+    >(HARDWARE_TYPES_FRAGMENT, hardwareTypesData);
+
+  const { onLoadMore } = useRelayConnectionPagination({
+    hasNext,
+    isLoadingNext,
+    loadNext,
+    refetch,
+    searchText,
+    buildFilter: (text) => {
+      if (text === "") {
+        return undefined;
+      }
+
+      return {
+        or: [
+          { name: { ilike: `%${text}%` } },
+          { handle: { ilike: `%${text}%` } },
+          {
+            partNumbers: {
+              partNumber: {
+                ilike: `%${text}%`,
+              },
+            },
+          },
+        ],
+      };
+    },
+  });
+
+  const hardwareTypesRef = data?.hardwareTypes;
+
+  if (!hardwareTypesRef) {
+    return null;
+  }
+
+  return (
+    <HardwareTypesTable
+      hardwareTypesRef={hardwareTypesRef}
+      loading={isLoadingNext}
+      onLoadMore={onLoadMore}
+      searchText={searchText}
+      onSearchChange={onSearchChange}
+    />
+  );
+};
 
 interface HardwareTypesContentProps {
   getHardwareTypesQuery: PreloadedQuery<HardwareTypes_getHardwareTypes_Query>;
@@ -55,20 +137,13 @@ interface HardwareTypesContentProps {
 const HardwareTypesContent = ({
   getHardwareTypesQuery,
 }: HardwareTypesContentProps) => {
-  const hardwareTypesData = usePreloadedQuery(
-    GET_HARDWARE_TYPES_QUERY,
-    getHardwareTypesQuery
-  );
+  const [searchText, setSearchText] = useState<string>("");
 
-  // TODO: handle readonly type without mapping to mutable type
-  const hardwareTypes = useMemo(
-    () =>
-      hardwareTypesData.hardwareTypes.map((hardwareType) => ({
-        ...hardwareType,
-        partNumbers: [...hardwareType.partNumbers],
-      })),
-    [hardwareTypesData]
-  );
+  const hardwareTypesData =
+    usePreloadedQuery<HardwareTypes_getHardwareTypes_Query>(
+      GET_HARDWARE_TYPES_QUERY,
+      getHardwareTypesQuery,
+    );
 
   return (
     <Page>
@@ -88,23 +163,13 @@ const HardwareTypesContent = ({
         </Button>
       </Page.Header>
       <Page.Main>
-        {hardwareTypes.length === 0 ? (
-          <Result.EmptyList
-            title={
-              <FormattedMessage
-                id="pages.HardwareTypes.noHardwareTypes.title"
-                defaultMessage="This space is empty"
-              />
-            }
-          >
-            <FormattedMessage
-              id="pages.HardwareTypes.noHardwareTypes.message"
-              defaultMessage="You haven't created any hardware type yet."
-            />
-          </Result.EmptyList>
-        ) : (
-          <HardwareTypesTable data={hardwareTypes} />
-        )}
+        <Card className="gap-2 border-0 shadow-sm flex-grow-1 p-4 ">
+          <HardwareTypesLayoutContainer
+            hardwareTypesData={hardwareTypesData}
+            searchText={searchText}
+            onSearchChange={setSearchText}
+          />
+        </Card>
       </Page.Main>
     </Page>
   );
@@ -113,10 +178,19 @@ const HardwareTypesContent = ({
 const HardwareTypesPage = () => {
   const [getHardwareTypesQuery, getHardwareTypes] =
     useQueryLoader<HardwareTypes_getHardwareTypes_Query>(
-      GET_HARDWARE_TYPES_QUERY
+      GET_HARDWARE_TYPES_QUERY,
     );
 
-  useEffect(() => getHardwareTypes({}), [getHardwareTypes]);
+  const fetchHardwareTypes = useCallback(
+    () =>
+      getHardwareTypes(
+        { first: RECORDS_TO_LOAD_FIRST },
+        { fetchPolicy: "store-and-network" },
+      ),
+    [getHardwareTypes],
+  );
+
+  useEffect(fetchHardwareTypes, [fetchHardwareTypes]);
 
   return (
     <Suspense
@@ -132,7 +206,7 @@ const HardwareTypesPage = () => {
             <Page.LoadingError onRetry={props.resetErrorBoundary} />
           </Center>
         )}
-        onReset={() => getHardwareTypes({})}
+        onReset={fetchHardwareTypes}
       >
         {getHardwareTypesQuery && (
           <HardwareTypesContent getHardwareTypesQuery={getHardwareTypesQuery} />

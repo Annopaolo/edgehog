@@ -1,0 +1,202 @@
+version = 1
+SPDX-PackageName = "edgehog"
+SPDX-PackageSupplier = "SECO Mind Srl"
+SPDX-PackageDownloadLocation = "https://github.com/edgehog-device-manager/edgehog"
+
+[[annotations]]
+path = "backend/docs/images/**"
+precedence = "aggregate"
+SPDX-FileCopyrightText = "2021-2026 SECO Mind Srl"
+SPDX-License-Identifier = "Apache-2.0"
+
+[[annotations]]
+path = "backend/docs/versions.js"
+precedence = "aggregate"
+SPDX-FileCopyrightText = "2024-2026 SECO Mind Srl"
+SPDX-License-Identifier = "CC0-1.0"
+
+[[annotations]]
+path = "CHANGELOG.md"
+precedence = "aggregate"
+SPDX-FileCopyrightText = "2021-2026 SECO Mind Srl"
+SPDX-License-Identifier = "CC0-1.0"
+
+[[annotations]]
+path = "backend/CHANGELOG.md"
+precedence = "aggregate"
+SPDX-FileCopyrightText = "2026 SECO Mind Srl"
+SPDX-License-Identifier = "CC0-1.0"
+
+[[annotations]]
+path = "frontend/CHANGELOG.md"
+precedence = "aggregate"
+SPDX-FileCopyrightText = "2026 SECO Mind Srl"
+SPDX-License-Identifier = "CC0-1.0"
+
+[[annotations]]
+path = "doc/CHANGELOG.md"
+precedence = "aggregate"
+SPDX-FileCopyrightText = "2026 SECO Mind Srl"
+SPDX-License-Identifier = "CC0-1.0"
+
+[[annotations]]
+path = ["backend/priv/repo/seeds/keys/**.pem", "backend/priv/repo/seeds/keys/**.txt"]
+precedence = "aggregate"
+SPDX-FileCopyrightText = "2023-2026 Seco Mind Srl"
+SPDX-License-Identifier = "CC0-1.0"
+
+[[annotations]]
+path = "backend/priv/astarte_resources/interfaces"
+precedence = "aggregate"
+SPDX-FileCopyrightText = "2023 - 2026 Seco Mind Srl"
+SPDX-License-Identifier = "Apache-2.0"
+
+[[annotations]]
+path = "backend/priv/astarte_resources/delivery_policies/**.json.eex"
+precedence = "aggregate"
+SPDX-FileCopyrightText = "2025 Seco Mind Srl"
+SPDX-License-Identifier = "Apache-2.0"
+
+[[annotations]]
+path = "backend/priv/astarte_resources/trigger_templates/**.json.eex"
+precedence = "aggregate"
+SPDX-FileCopyrightText = "2023-2026 Seco Mind Srl"
+SPDX-License-Identifier = "Apache-2.0"
+
+[[annotations]]
+path = "backend/priv/resource_snapshots/**"
+precedence = "aggregate"
+SPDX-FileCopyrightText = "2024 - 2026 Seco Mind Srl"
+SPDX-License-Identifier = "Apache-2.0"
+
+[[annotations]]
+path = "justfile"
+precedence = "aggregate"
+SPDX-FileCopyrightText = "2025-2026 Seco Mind Srl"
+SPDX-License-Identifier = "Apache-2.0"
+
+[[annotations]]
+path = ".github/release-please/*.json"
+precedence = "aggregate"
+SPDX-FileCopyrightText = "2026 Seco Mind Srl"
+SPDX-License-Identifier = "Apache-2.0"
+
+[[annotations]]
+path = ".github/CODEOWNERS"
+precedence = "aggregate"
+SPDX-FileCopyrightText = "2026 Seco Mind Srl"
+SPDX-License-Identifier = "Apache-2.0"
+
+[[annotations]]
+path = "renovate.json"
+precedence = "aggregate"
+SPDX-FileCopyrightText = "2026 Seco Mind Srl"
+SPDX-License-Identifier = "Apache-2.0"
+
+[[annotations]]
+path = "frontend/.watchmanconfig"
+precedence = "aggregate"
+SPDX-FileCopyrightText = "2026 Seco Mind Srl"
+SPDX-License-Identifier = "Apache-2.0"
+
+[[annotations]]
+path = ".github/pull_request_template.md"
+precedence = "aggregate"
+SPDX-FileCopyrightText = "2022-2026 SECO Mind Srl"
+SPDX-License-Identifier = "CC0-1.0"
+
+[[annotations]]
+path = "dprint.json"
+precedence = "aggregate"
+SPDX-FileCopyrightText = "2025-2026 SECO Mind Srl"
+SPDX-License-Identifier = "Apache-2.0"
+
+[[annotations]]
+path = "backend/.sobelow-conf"
+precedence = "aggregate"
+SPDX-FileCopyrightText = "2021-2026 SECO Mind Srl"
+SPDX-License-Identifier = "CC0-1.0"
+
+[[annotations]]
+path = "backend/mix.lock"
+precedence = "aggregate"
+SPDX-FileCopyrightText = "2021-2026 SECO Mind Srl"
+SPDX-License-Identifier = "CC0-1.0"
+
+[[annotations]]
+path = "backend/flake.lock"
+precedence = "aggregate"
+SPDX-FileCopyrightText = "2021-2026 SECO Mind Srl"
+SPDX-License-Identifier = "Apache-2.0"
+
+[[annotations]]
+path = "backend/docs/image_sources/edgehog_architecture.drawio"
+precedence = "aggregate"
+SPDX-FileCopyrightText = "2021-2026 SECO Mind Srl"
+SPDX-License-Identifier = "Apache-2.0"
+
+[[annotations]]
+path = "backend/priv/gettext/**"
+precedence = "aggregate"
+SPDX-FileCopyrightText = "2021-2026 SECO Mind Srl"
+SPDX-License-Identifier = "Apache-2.0"
+
+[[annotations]]
+path = "backend/rel/overlays/bin/**"
+precedence = "aggregate"
+SPDX-FileCopyrightText = "2021-2026 SECO Mind Srl"
+SPDX-License-Identifier = "Apache-2.0"
+
+[[annotations]]
+path = "frontend/components.json"
+precedence = "aggregate"
+SPDX-FileCopyrightText = "2025-2026 SECO Mind Srl"
+SPDX-License-Identifier = "Apache-2.0"
+
+[[annotations]]
+path = ["frontend/package.json", "frontend/package-lock.json"]
+precedence = "aggregate"
+SPDX-FileCopyrightText = "2021-2026 SECO Mind Srl"
+SPDX-License-Identifier = "Apache-2.0"
+
+[[annotations]]
+path = "frontend/public/**"
+precedence = "aggregate"
+SPDX-FileCopyrightText = "2021-2026 SECO Mind Srl"
+SPDX-License-Identifier = "Apache-2.0"
+
+[[annotations]]
+path = "frontend/relay.config.json"
+precedence = "aggregate"
+SPDX-FileCopyrightText = "2023-2026 SECO Mind Srl"
+SPDX-License-Identifier = "Apache-2.0"
+
+[[annotations]]
+path = "frontend/src/api/schema.graphql"
+precedence = "aggregate"
+SPDX-FileCopyrightText = "2021-2026 SECO Mind Srl"
+SPDX-License-Identifier = "Apache-2.0"
+
+[[annotations]]
+path = "frontend/src/assets/images/**"
+precedence = "aggregate"
+SPDX-FileCopyrightText = "2021-2026 SECO Mind Srl"
+SPDX-License-Identifier = "Apache-2.0"
+
+[[annotations]]
+path = "frontend/src/i18n/langs/**"
+precedence = "aggregate"
+SPDX-FileCopyrightText = "2021-2026 SECO Mind Srl"
+SPDX-License-Identifier = "Apache-2.0"
+
+[[annotations]]
+path = "frontend/tsconfig*.json"
+precedence = "aggregate"
+SPDX-FileCopyrightText = "2021-2026 SECO Mind Srl"
+SPDX-License-Identifier = "Apache-2.0"
+
+[[annotations]]
+path = "frontend/vite.config.ts"
+precedence = "aggregate"
+SPDX-FileCopyrightText = "2023-2026 SECO Mind Srl"
+SPDX-License-Identifier = "Apache-2.0"

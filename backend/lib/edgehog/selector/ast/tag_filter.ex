@@ -1,7 +1,7 @@
 #
 # This file is part of Edgehog.
 #
-# Copyright 2022 SECO Mind Srl
+# Copyright 2022 - 2025 SECO Mind Srl
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
@@ -19,36 +19,63 @@
 #
 
 defmodule Edgehog.Selector.AST.TagFilter do
-  defstruct [:tag, :operator]
+  @moduledoc false
+  import Ash.Expr
 
   @type t :: %__MODULE__{
           tag: String.t(),
-          operator: :in | :not_in
+          operator: :in | :not_in | :matches | :not_matches
         }
 
-  import Ecto.Query
-  alias Edgehog.Labeling
-  alias Edgehog.Selector.AST.TagFilter
+  defstruct [:tag, :operator]
 
-  @doc """
-  Converts a `%TagFilter{}` to a dynamic where clause filtering `Astarte.Device`s that match the
-  given `%TagFilter{}`.
+  defimpl Edgehog.Selector.Filter do
+    def to_ash_expr(tag_filter) do
+      tag_pattern = tag_filter.tag
 
-  Returns `{:ok, dynamic_query}` or `{:error, %Parser.Error{}}`
-  """
-  def to_ecto_dynamic_query(%TagFilter{tag: tag, operator: operator})
-      when operator in [:in, :not_in] and is_binary(tag) do
-    query = Labeling.DeviceTag.device_ids_matching_tag(tag)
-
-    dynamic =
-      case operator do
+      case tag_filter.operator do
         :in ->
-          dynamic([d], d.id in subquery(query))
+          expr(exists(tags, name == ^tag_pattern))
 
         :not_in ->
-          dynamic([d], d.id not in subquery(query))
-      end
+          expr(not exists(tags, name == ^tag_pattern))
 
-    {:ok, dynamic}
+        :matches ->
+          if regex_pattern?(tag_pattern) do
+            regex = compile_regex(tag_pattern)
+            expr(exists(tags, fragment("? ~ ?", name, ^regex)))
+          else
+            # Handle glob pattern like "tag-*"
+            like_pattern = glob_to_like_pattern(tag_pattern)
+            expr(exists(tags, like(name, ^like_pattern)))
+          end
+
+        :not_matches ->
+          if regex_pattern?(tag_pattern) do
+            regex = compile_regex(tag_pattern)
+            expr(not exists(tags, fragment("? ~ ?", name, ^regex)))
+          else
+            # Handle glob pattern like "tag-*"
+            like_pattern = glob_to_like_pattern(tag_pattern)
+            expr(not exists(tags, like(name, ^like_pattern)))
+          end
+      end
+    end
+
+    defp regex_pattern?(pattern) do
+      String.starts_with?(pattern, "/") and String.ends_with?(pattern, "/")
+    end
+
+    defp compile_regex(pattern) do
+      # Remove leading and trailing slashes
+      regex_str = String.slice(pattern, 1..-2//1)
+      regex_str
+    end
+
+    defp glob_to_like_pattern(pattern) do
+      pattern
+      |> String.replace("*", "%")
+      |> String.replace("?", "_")
+    end
   end
 end

@@ -1,22 +1,22 @@
 /*
-  This file is part of Edgehog.
-
-  Copyright 2022 SECO Mind Srl
-
-  Licensed under the Apache License, Version 2.0 (the "License");
-  you may not use this file except in compliance with the License.
-  You may obtain a copy of the License at
-
-    http://www.apache.org/licenses/LICENSE-2.0
-
-  Unless required by applicable law or agreed to in writing, software
-  distributed under the License is distributed on an "AS IS" BASIS,
-  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-  See the License for the specific language governing permissions and
-  limitations under the License.
-
-  SPDX-License-Identifier: Apache-2.0
-*/
+ * This file is part of Edgehog.
+ *
+ * Copyright 2022-2026 SECO Mind Srl
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *    http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
 
 import React, {
   createContext,
@@ -26,151 +26,100 @@ import React, {
   useMemo,
   useState,
 } from "react";
-import _ from "lodash";
-import Cookies from "js-cookie";
 
-import type { fetchGraphQL } from "api";
-import Spinner from "components/Spinner";
-
-type AuthConfig = {
-  tenantSlug: string;
-  authToken: string | null;
-};
+import { useSession, Session } from "@/contexts/Session";
+import type { FetchGraphQL } from "@/api";
+import Spinner from "@/components/ui/spinner/Spinner";
 
 // Use a lightweight query at startup to test if authentication is valid
 const authQuery = `
-query Auth_getSystemModels_Query {
-    systemModels {
-        __typename
+  query Auth_getTenantInfo_Query {
+    tenantInfo {
+      __typename
     }
   }
 `;
 
-const AUTH_CONFIG_VERSION = 1;
-
-function saveAuthConfig(
-  authConfig?: AuthConfig | null,
-  persistConfig: boolean = false
-): void {
-  // If expires is undefined, closing the browser/session will delete the cookie
-  const cookieOptions = {
-    secure: true,
-    expires: persistConfig ? 365 : undefined,
-  } as const;
-
-  if (!authConfig) {
-    Cookies.remove("authConfig", cookieOptions);
-  } else {
-    Cookies.set(
-      "authConfig",
-      JSON.stringify({ ...authConfig, _version: AUTH_CONFIG_VERSION }),
-      cookieOptions
-    );
-  }
-}
-
-function loadAuthConfig(): AuthConfig | null {
-  let authConfig: AuthConfig | null = null;
-  try {
-    authConfig = JSON.parse(Cookies.get("authConfig") || "");
-  } catch {
-    authConfig = null;
-  }
-  if (_.get(authConfig, "_version") === AUTH_CONFIG_VERSION) {
-    return _.omit(authConfig, "_version");
-  }
-  return null;
-}
-
 type AuthContextValue = {
   isAuthenticated: boolean;
-  login: (authConfig: AuthConfig, persistConfig?: boolean) => Promise<boolean>;
+  login: (session: Session, persistConfig?: boolean) => Promise<boolean>;
   logout: () => void;
 };
 
 const AuthContext = createContext<AuthContextValue | null>(null);
 
-const hasRequiredValues = (
-  authConfig?: AuthConfig | null
-): authConfig is AuthConfig =>
-  authConfig != null &&
-  authConfig.tenantSlug != null &&
-  authConfig.authToken != null;
+const hasRequiredValues = (session: Session): boolean => session !== null;
 
 interface AuthProviderProps {
   children: React.ReactNode;
-  fetchGraphQL: typeof fetchGraphQL;
+  fetchGraphQL: FetchGraphQL;
 }
 
 const AuthProvider = ({ children, fetchGraphQL }: AuthProviderProps) => {
-  const [authConfig, setAuthConfig] = useState(loadAuthConfig());
+  const { session, updateSession } = useSession();
   const [isValidatingInitialConfig, setIsValidatingInitialConfig] = useState(
-    hasRequiredValues(authConfig)
+    () => hasRequiredValues(session),
   );
 
-  const updateAuthConfig = useCallback(
-    (newAuthConfig: AuthConfig | null, persistConfig: boolean = false) => {
-      saveAuthConfig(newAuthConfig, persistConfig);
-      setAuthConfig(newAuthConfig);
-    },
-    []
-  );
-
-  const validateAuthConfig = useCallback(
-    (authConfig: AuthConfig | null): Promise<boolean> => {
-      if (!hasRequiredValues(authConfig)) {
+  const validateSession = useCallback(
+    (session: Session): Promise<boolean> => {
+      if (!hasRequiredValues(session)) {
         return Promise.resolve(false);
       }
-      return fetchGraphQL(authQuery, {}, authConfig)
+      return fetchGraphQL(
+        authQuery,
+        {},
+        session!.tenantSlug,
+        session!.authToken,
+      )
         .then((response) => (response.errors ? false : true))
         .catch(() => false);
     },
-    [fetchGraphQL]
+    [fetchGraphQL],
   );
 
   const login = useCallback(
-    async (newAuthConfig: AuthConfig, persistConfig: boolean = false) => {
-      const isValid = await validateAuthConfig(newAuthConfig);
+    async (newSession: Session, persistConfig: boolean = false) => {
+      const isValid = await validateSession(newSession);
       if (isValid) {
-        updateAuthConfig(newAuthConfig, persistConfig);
+        updateSession(newSession, persistConfig);
       }
       return isValid;
     },
-    [updateAuthConfig, validateAuthConfig]
+    [updateSession, validateSession],
   );
 
   const logout = useCallback(() => {
-    updateAuthConfig(null);
-  }, [updateAuthConfig]);
+    updateSession(null);
+  }, [updateSession]);
 
   const isAuthenticated = useMemo(
-    () => hasRequiredValues(authConfig) && !isValidatingInitialConfig,
-    [authConfig, isValidatingInitialConfig]
+    () => hasRequiredValues(session) && !isValidatingInitialConfig,
+    [session, isValidatingInitialConfig],
   );
 
   const contextValue = useMemo(
     () => ({ isAuthenticated, login, logout }),
-    [isAuthenticated, login, logout]
+    [isAuthenticated, login, logout],
   );
 
   useEffect(() => {
+    let mounted = true;
     if (isValidatingInitialConfig) {
-      validateAuthConfig(authConfig).then((isValid) => {
+      validateSession(session).then((isValid) => {
+        if (!mounted) {
+          return;
+        }
         if (!isValid) {
-          updateAuthConfig(null);
-          // TODO: the initial config is invalid, meaning the authToken is
-          // probably expired. We could improve UX here by persisting just the
-          // tenantSlug for the next login, or redirect to /login?tenanSlug=...
+          updateSession(null);
         }
         setIsValidatingInitialConfig(false);
       });
     }
-  }, [
-    authConfig,
-    isValidatingInitialConfig,
-    updateAuthConfig,
-    validateAuthConfig,
-  ]);
+    return () => {
+      mounted = false;
+    };
+  }, [session, isValidatingInitialConfig, updateSession, validateSession]);
 
   if (isValidatingInitialConfig) {
     return (
@@ -195,8 +144,5 @@ const useAuth = (): AuthContextValue => {
   return contextValue;
 };
 
-export type { AuthConfig };
-
-export { loadAuthConfig, useAuth };
-
+export { useAuth };
 export default AuthProvider;

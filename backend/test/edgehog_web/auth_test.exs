@@ -1,7 +1,7 @@
 #
 # This file is part of Edgehog.
 #
-# Copyright 2022 SECO Mind Srl
+# Copyright 2022-2026 SECO Mind Srl
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
@@ -19,11 +19,10 @@
 #
 
 defmodule EdgehogWeb.AuthTest do
+  # This can't be async: true since it modifies the Application env
   use EdgehogWeb.ConnCase
-  alias Edgehog.Config
 
-  # Use an unauthenticated conn so we can control auth manually
-  @moduletag :unauthenticated
+  alias Edgehog.Containers.Reconciler
 
   @query """
   {
@@ -33,26 +32,18 @@ defmodule EdgehogWeb.AuthTest do
   }
   """
 
+  setup do
+    stub(Reconciler, :register_device, fn _device, _tenant -> :ok end)
+    stub(Reconciler, :stop_device, fn _device, _tenant -> :ok end)
+    stub(Reconciler, :start_link, fn _opts -> :ok end)
+
+    :ok
+  end
+
   test "unauthenticated request returns 401", %{conn: conn, api_path: api_path} do
     conn = get(conn, api_path, query: @query)
 
     assert %{"errors" => %{"detail" => "Unauthorized"}} = json_response(conn, 401)
-  end
-
-  test "unauthenticated request with disabled authentication returns 200", %{
-    conn: conn,
-    api_path: api_path
-  } do
-    Config.put_disable_authentication(true)
-
-    on_exit(fn ->
-      # Cleanup at the end
-      Config.reload_disable_authentication()
-    end)
-
-    conn = get(conn, api_path, query: @query)
-
-    assert json_response(conn, 200)
   end
 
   test "request on unexisting tenant returns 403", %{conn: conn} do

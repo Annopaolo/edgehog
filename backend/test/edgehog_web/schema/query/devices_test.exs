@@ -1,7 +1,6 @@
-#
 # This file is part of Edgehog.
 #
-# Copyright 2021-2023 SECO Mind Srl
+# Copyright 2021 - 2026 SECO Mind Srl
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
@@ -16,567 +15,713 @@
 # limitations under the License.
 #
 # SPDX-License-Identifier: Apache-2.0
-#
 
 defmodule EdgehogWeb.Schema.Query.DevicesTest do
-  use EdgehogWeb.ConnCase
-  use Edgehog.AstarteMockCase
+  use EdgehogWeb.GraphqlCase, async: true
 
-  import Edgehog.DevicesFixtures
-  import Edgehog.GroupsFixtures
   import Edgehog.AstarteFixtures
+  import Edgehog.DevicesFixtures
 
-  alias Edgehog.Devices
-  alias Edgehog.Devices.Device
-  alias Edgehog.Groups.DeviceGroup
-
-  describe "systemModels field" do
-    setup do
-      cluster = cluster_fixture()
-
-      {:ok, realm: realm_fixture(cluster)}
+  describe "devices query" do
+    test "returns empty devices", %{tenant: tenant} do
+      assert [] == [tenant: tenant] |> devices_query() |> extract_result!() |> extract_nodes!()
     end
 
-    @query """
-    query ($filter: DeviceFilter) {
-      devices(filter: $filter) {
-        name
-        deviceId
-        online
-        systemModel {
-          name
-          description
+    test "returns devices if they're present", %{tenant: tenant} do
+      fixture = device_fixture(tenant: tenant)
+
+      assert [device] =
+               [tenant: tenant] |> devices_query() |> extract_result!() |> extract_nodes!()
+
+      assert device["name"] == fixture.name
+      assert device["deviceId"] == fixture.device_id
+      assert device["online"] == fixture.online
+    end
+
+    test "queries associated system models", %{tenant: tenant} do
+      part_number_1 = "foo123"
+      _ = system_model_fixture(tenant: tenant, part_numbers: [part_number_1])
+
+      part_number_2 = "bar456"
+      _ = system_model_fixture(tenant: tenant, part_numbers: [part_number_2])
+
+      _ = device_fixture(tenant: tenant, part_number: part_number_1)
+      _ = device_fixture(tenant: tenant, part_number: part_number_2)
+      _ = device_fixture(tenant: tenant, part_number: part_number_2)
+      _ = device_fixture(tenant: tenant)
+
+      document = """
+      query {
+        devices {
+          edges {
+            node {
+              systemModel {
+                id
+                partNumbers {
+                  edges {
+                    node {
+                      partNumber
+                    }
+                  }
+                }
+              }
+            }
+          }
         }
       }
-    }
-    """
-    test "returns empty devices", %{conn: conn, api_path: api_path} do
-      conn = get(conn, api_path, query: @query)
+      """
 
-      assert json_response(conn, 200) == %{
-               "data" => %{
-                 "devices" => []
-               }
-             }
+      system_models =
+        [document: document, tenant: tenant]
+        |> devices_query()
+        |> extract_result!()
+        |> extract_nodes!()
+        |> Enum.flat_map(fn device ->
+          system_model = get_in(device, ["systemModel", "partNumbers", "edges"])
+
+          if system_model,
+            do: system_model,
+            else: []
+        end)
+
+      assert Enum.count(system_models, fn element ->
+               element == %{"node" => %{"partNumber" => part_number_1}}
+             end) == 1
+
+      assert Enum.count(system_models, fn element ->
+               element == %{"node" => %{"partNumber" => part_number_2}}
+             end) == 2
     end
 
-    test "returns devices if they're present", %{conn: conn, api_path: api_path, realm: realm} do
-      %Device{
-        name: name,
-        device_id: device_id,
-        online: online
-      } = device_fixture(realm)
+    test "allows filtering", %{tenant: tenant} do
+      _ = device_fixture(tenant: tenant, name: "online-1", online: true)
+      _ = device_fixture(tenant: tenant, name: "offline-1", online: false)
+      _ = device_fixture(tenant: tenant, name: "online-2", online: true)
 
-      conn = get(conn, api_path, query: @query)
+      filter = %{"online" => %{"eq" => true}}
 
-      assert %{
-               "data" => %{
-                 "devices" => [device]
-               }
-             } = json_response(conn, 200)
+      devices =
+        [tenant: tenant, filter: filter]
+        |> devices_query()
+        |> extract_result!()
+        |> extract_nodes!()
 
-      assert device["name"] == name
-      assert device["deviceId"] == device_id
-      assert device["online"] == online
+      assert length(devices) == 2
+      assert "online-1" in Enum.map(devices, & &1["name"])
+      assert "online-2" in Enum.map(devices, & &1["name"])
+      refute "offline-1" in Enum.map(devices, & &1["name"])
     end
 
-    test "filters devices when a filter is provided", %{
-      conn: conn,
-      api_path: api_path,
-      realm: realm
-    } do
-      %Device{
-        name: name,
-        device_id: device_id,
-        online: online
-      } = device_fixture(realm, device_id: "INyxlnmUT3CEJHPAwWMi0A", online: true)
+    test "allows sorting", %{tenant: tenant} do
+      _ = device_fixture(tenant: tenant, name: "b")
+      _ = device_fixture(tenant: tenant, name: "a")
+      _ = device_fixture(tenant: tenant, name: "c")
 
-      _device_2 = device_fixture(realm, device_id: "1YmkqsFfSuWDZcYV3ceoBQ", online: false)
+      sort = %{"field" => "NAME", "order" => "DESC"}
 
-      variables = %{filter: %{online: true}}
-
-      conn = post(conn, api_path, query: @query, variables: variables)
-
-      assert %{
-               "data" => %{
-                 "devices" => [device]
-               }
-             } = json_response(conn, 200)
-
-      assert device["name"] == name
-      assert device["deviceId"] == device_id
-      assert device["online"] == online
-    end
-
-    test "filters devices with tag", %{
-      conn: conn,
-      api_path: api_path,
-      realm: realm
-    } do
-      {:ok,
-       %Device{
-         name: name,
-         device_id: device_id,
-         online: online
-       }} =
-        device_fixture(realm, device_id: "INyxlnmUT3CEJHPAwWMi0A")
-        |> Devices.update_device(%{tags: ["foobar"]})
-
-      _device_2 = device_fixture(realm, device_id: "1YmkqsFfSuWDZcYV3ceoBQ")
-
-      variables = %{filter: %{tag: "foo"}}
-
-      conn = post(conn, api_path, query: @query, variables: variables)
-
-      assert %{
-               "data" => %{
-                 "devices" => [device]
-               }
-             } = json_response(conn, 200)
-
-      assert device["name"] == name
-      assert device["deviceId"] == device_id
-      assert device["online"] == online
-    end
-
-    test "returns system model description with default locale", %{
-      conn: conn,
-      api_path: api_path,
-      realm: realm,
-      tenant: tenant
-    } do
-      alias Edgehog.Devices.SystemModel
-
-      hardware_type = hardware_type_fixture()
-
-      default_locale = tenant.default_locale
-
-      description = %{default_locale => "A system model", "it-IT" => "Un modello di sistema"}
-
-      %SystemModel{name: system_model_name, part_numbers: [pn]} =
-        system_model_fixture(hardware_type, description: description)
-
-      part_number = pn.part_number
-      _device = device_fixture(realm, part_number: part_number)
-
-      conn = get(conn, api_path, query: @query)
-
-      assert %{
-               "data" => %{
-                 "devices" => [device]
-               }
-             } = json_response(conn, 200)
-
-      assert device["systemModel"]["name"] == system_model_name
-      assert device["systemModel"]["description"] == "A system model"
-    end
-
-    test "returns system model description with explicit locale", %{
-      conn: conn,
-      api_path: api_path,
-      realm: realm,
-      tenant: tenant
-    } do
-      alias Edgehog.Devices.SystemModel
-
-      hardware_type = hardware_type_fixture()
-
-      default_locale = tenant.default_locale
-
-      description = %{default_locale => "A system model", "it-IT" => "Un modello di sistema"}
-
-      %SystemModel{name: system_model_name, part_numbers: [pn]} =
-        system_model_fixture(hardware_type, description: description)
-
-      part_number = pn.part_number
-
-      _device = device_fixture(realm, part_number: part_number)
-
-      conn =
-        conn
-        |> put_req_header("accept-language", "it-IT")
-        |> get(api_path, query: @query)
-
-      assert %{
-               "data" => %{
-                 "devices" => [device]
-               }
-             } = json_response(conn, 200)
-
-      assert device["systemModel"]["name"] == system_model_name
-      assert device["systemModel"]["description"] == "Un modello di sistema"
+      assert [%{"name" => "c"}, %{"name" => "b"}, %{"name" => "a"}] =
+               [tenant: tenant, sort: sort]
+               |> devices_query()
+               |> extract_result!()
+               |> extract_nodes!()
     end
   end
 
-  describe "device battery status query" do
-    setup do
-      cluster = cluster_fixture()
+  describe "can retrieve from Astarte" do
+    setup %{tenant: tenant} do
+      fixture_1 = device_fixture(tenant: tenant)
+      device_id_1 = fixture_1.device_id
+      fixture_2 = device_fixture(tenant: tenant)
+      device_id_2 = fixture_2.device_id
 
-      {:ok, realm: realm_fixture(cluster)}
+      %{device_id_1: device_id_1, device_id_2: device_id_2, tenant: tenant}
     end
 
-    @battery_status_query """
-    query ($id: ID!) {
-      device(id: $id) {
-        batteryStatus {
-          slot
-          levelPercentage
-          levelAbsoluteError
-          status
+    test "Base Image info", ctx do
+      %{tenant: tenant, device_id_1: device_id_1, device_id_2: device_id_2} = ctx
+
+      expect(Edgehog.Astarte.Device.BaseImage, :get, 2, fn
+        _client, ^device_id_1 ->
+          {:ok, base_image_info_fixture(name: "foo", version: "1.0.0")}
+
+        _client, ^device_id_2 ->
+          {:ok, base_image_info_fixture(name: "bar", version: "2.0.0")}
+      end)
+
+      document = """
+      query {
+        devices {
+          edges {
+            node {
+              deviceId
+              baseImage {
+                name
+                version
+              }
+            }
+          }
         }
       }
-    }
-    """
+      """
 
-    test "returns battery status if available", %{conn: conn, api_path: api_path, realm: realm} do
-      %Device{
-        id: id
-      } = device_fixture(realm)
-
-      variables = %{id: Absinthe.Relay.Node.to_global_id(:device, id, EdgehogWeb.Schema)}
-
-      conn = get(conn, api_path, query: @battery_status_query, variables: variables)
+      devices =
+        [document: document, tenant: tenant]
+        |> devices_query()
+        |> extract_result!()
+        |> extract_nodes!()
 
       assert %{
-               "data" => %{
-                 "device" => %{
-                   "batteryStatus" => [battery_slot]
-                 }
-               }
-             } = json_response(conn, 200)
+               "deviceId" => device_id_1,
+               "baseImage" => %{"name" => "foo", "version" => "1.0.0"}
+             } in devices
 
-      assert battery_slot["slot"] == "Slot name"
-      assert battery_slot["levelPercentage"] == 80.3
-      assert battery_slot["levelAbsoluteError"] == 0.1
-      assert battery_slot["status"] == "CHARGING"
+      assert %{
+               "deviceId" => device_id_2,
+               "baseImage" => %{"name" => "bar", "version" => "2.0.0"}
+             } in devices
+    end
+
+    test "Battery Status", ctx do
+      %{tenant: tenant, device_id_1: device_id_1, device_id_2: device_id_2} = ctx
+
+      expect(Edgehog.Astarte.Device.BatteryStatus, :get, 2, fn
+        _client, ^device_id_1 ->
+          {:ok, battery_status_fixture(level_percentage: 29.0, status: "Charging")}
+
+        _client, ^device_id_2 ->
+          {:ok, battery_status_fixture(level_percentage: 81.0, status: "Discharging")}
+      end)
+
+      document = """
+      query {
+        devices {
+          edges {
+            node {
+              deviceId
+              batteryStatus {
+                levelPercentage
+                status
+              }
+            }
+          }
+        }
+      }
+      """
+
+      devices =
+        [document: document, tenant: tenant]
+        |> devices_query()
+        |> extract_result!()
+        |> extract_nodes!()
+
+      assert %{
+               "deviceId" => device_id_1,
+               "batteryStatus" => [%{"levelPercentage" => 29.0, "status" => "CHARGING"}]
+             } in devices
+
+      assert %{
+               "deviceId" => device_id_2,
+               "batteryStatus" => [%{"levelPercentage" => 81.0, "status" => "DISCHARGING"}]
+             } in devices
+    end
+
+    test "Cellular Connection", ctx do
+      %{tenant: tenant, device_id_1: device_id_1, device_id_2: device_id_2} = ctx
+
+      Edgehog.Astarte.Device.CellularConnection
+      |> expect(:get_modem_properties, 2, fn
+        _client, ^device_id_1 ->
+          {:ok, modem_properties_fixture(slot: "1", imei: "1234")}
+
+        _client, ^device_id_2 ->
+          {:ok, modem_properties_fixture(slot: "2", imei: "5678")}
+      end)
+      |> expect(:get_modem_status, 2, fn
+        _client, ^device_id_1 ->
+          {:ok, modem_status_fixture(slot: "1", mobile_country_code: 222)}
+
+        _client, ^device_id_2 ->
+          {:ok, modem_status_fixture(slot: "2", mobile_country_code: 622)}
+      end)
+
+      document = """
+      query {
+        devices {
+          edges {
+            node {
+              deviceId
+              cellularConnection {
+                slot
+                imei
+                mobileCountryCode
+              }
+            }
+          }
+        }
+      }
+      """
+
+      devices =
+        [document: document, tenant: tenant]
+        |> devices_query()
+        |> extract_result!()
+        |> extract_nodes!()
+
+      assert %{
+               "deviceId" => device_id_1,
+               "cellularConnection" => [
+                 %{"slot" => "1", "imei" => "1234", "mobileCountryCode" => 222}
+               ]
+             } in devices
+
+      assert %{
+               "deviceId" => device_id_2,
+               "cellularConnection" => [
+                 %{"slot" => "2", "imei" => "5678", "mobileCountryCode" => 622}
+               ]
+             } in devices
+    end
+
+    test "Hardware Info", ctx do
+      %{tenant: tenant, device_id_1: device_id_1, device_id_2: device_id_2} = ctx
+
+      expect(Edgehog.Astarte.Device.HardwareInfo, :get, 2, fn
+        _client, ^device_id_1 ->
+          {:ok, hardware_info_fixture(cpu_architecture: "arm", cpu_model: "ARMv7")}
+
+        _client, ^device_id_2 ->
+          {:ok, hardware_info_fixture(cpu_architecture: "Xtensa", cpu_model: "ESP32")}
+      end)
+
+      document = """
+      query {
+        devices {
+          edges {
+            node {
+              deviceId
+              hardwareInfo {
+                cpuArchitecture
+                cpuModel
+              }
+            }
+          }
+        }
+      }
+      """
+
+      devices =
+        [document: document, tenant: tenant]
+        |> devices_query()
+        |> extract_result!()
+        |> extract_nodes!()
+
+      assert %{
+               "deviceId" => device_id_1,
+               "hardwareInfo" => %{"cpuArchitecture" => "arm", "cpuModel" => "ARMv7"}
+             } in devices
+
+      assert %{
+               "deviceId" => device_id_2,
+               "hardwareInfo" => %{"cpuArchitecture" => "Xtensa", "cpuModel" => "ESP32"}
+             } in devices
+    end
+
+    test "Network Interfaces", ctx do
+      %{tenant: tenant, device_id_1: device_id_1, device_id_2: device_id_2} = ctx
+
+      expect(Edgehog.Astarte.Device.NetworkInterface, :get, 2, fn
+        _client, ^device_id_1 ->
+          {:ok, network_interfaces_fixture(name: "eth0", technology: "Ethernet")}
+
+        _client, ^device_id_2 ->
+          {:ok, network_interfaces_fixture(name: "wlan0", technology: "WiFi")}
+      end)
+
+      document = """
+      query {
+        devices {
+          edges {
+            node {
+              deviceId
+              networkInterfaces {
+                name
+                technology
+              }
+            }
+          }
+        }
+      }
+      """
+
+      devices =
+        [document: document, tenant: tenant]
+        |> devices_query()
+        |> extract_result!()
+        |> extract_nodes!()
+
+      assert %{
+               "deviceId" => device_id_1,
+               "networkInterfaces" => [%{"name" => "eth0", "technology" => "ETHERNET"}]
+             } in devices
+
+      assert %{
+               "deviceId" => device_id_2,
+               "networkInterfaces" => [%{"name" => "wlan0", "technology" => "WIFI"}]
+             } in devices
+    end
+
+    test "OS info", ctx do
+      %{tenant: tenant, device_id_1: device_id_1, device_id_2: device_id_2} = ctx
+
+      expect(Edgehog.Astarte.Device.OSInfo, :get, 2, fn
+        _client, ^device_id_1 ->
+          {:ok, os_info_fixture(name: "foo_1", version: "1.0.0")}
+
+        _client, ^device_id_2 ->
+          {:ok, os_info_fixture(name: "foo_2", version: "2.0.0")}
+      end)
+
+      document = """
+      query {
+        devices {
+          edges {
+            node {
+              deviceId
+              osInfo {
+                name
+                version
+              }
+            }
+          }
+        }
+      }
+      """
+
+      devices =
+        [document: document, tenant: tenant]
+        |> devices_query()
+        |> extract_result!()
+        |> extract_nodes!()
+
+      assert %{
+               "deviceId" => device_id_1,
+               "osInfo" => %{"name" => "foo_1", "version" => "1.0.0"}
+             } in devices
+
+      assert %{
+               "deviceId" => device_id_2,
+               "osInfo" => %{"name" => "foo_2", "version" => "2.0.0"}
+             } in devices
+    end
+
+    test "Runtime info", ctx do
+      %{tenant: tenant, device_id_1: device_id_1, device_id_2: device_id_2} = ctx
+
+      expect(Edgehog.Astarte.Device.RuntimeInfo, :get, 2, fn
+        _client, ^device_id_1 ->
+          {:ok, runtime_info_fixture(name: "edgehog-esp32-device", version: "0.7.0")}
+
+        _client, ^device_id_2 ->
+          {:ok, runtime_info_fixture(name: "edgehog-device-runtime", version: "0.8.0")}
+      end)
+
+      document = """
+      query {
+        devices {
+          edges {
+            node {
+              deviceId
+              runtimeInfo {
+                name
+                version
+              }
+            }
+          }
+        }
+      }
+      """
+
+      devices =
+        [document: document, tenant: tenant]
+        |> devices_query()
+        |> extract_result!()
+        |> extract_nodes!()
+
+      assert %{
+               "deviceId" => device_id_1,
+               "runtimeInfo" => %{"name" => "edgehog-esp32-device", "version" => "0.7.0"}
+             } in devices
+
+      assert %{
+               "deviceId" => device_id_2,
+               "runtimeInfo" => %{"name" => "edgehog-device-runtime", "version" => "0.8.0"}
+             } in devices
+    end
+
+    test "Storage Usage", ctx do
+      %{tenant: tenant, device_id_1: device_id_1, device_id_2: device_id_2} = ctx
+
+      expect(Edgehog.Astarte.Device.StorageUsage, :get, 2, fn
+        _client, ^device_id_1 ->
+          {:ok, storage_usage_fixture(label: "Disk 0", free_bytes: 1_000_000)}
+
+        _client, ^device_id_2 ->
+          {:ok, storage_usage_fixture(label: "Disk 1", free_bytes: 5_999_999)}
+      end)
+
+      document = """
+      query {
+        devices {
+          edges {
+            node {
+              deviceId
+              storageUsage {
+                label
+                freeBytes
+              }
+            }
+          }
+        }
+      }
+      """
+
+      devices =
+        [document: document, tenant: tenant]
+        |> devices_query()
+        |> extract_result!()
+        |> extract_nodes!()
+
+      assert %{
+               "deviceId" => device_id_1,
+               "storageUsage" => [%{"label" => "Disk 0", "freeBytes" => 1_000_000}]
+             } in devices
+
+      assert %{
+               "deviceId" => device_id_2,
+               "storageUsage" => [%{"label" => "Disk 1", "freeBytes" => 5_999_999}]
+             } in devices
+    end
+
+    test "System Status", ctx do
+      %{tenant: tenant, device_id_1: device_id_1, device_id_2: device_id_2} = ctx
+
+      expect(Edgehog.Astarte.Device.SystemStatus, :get, 2, fn
+        _client, ^device_id_1 ->
+          {:ok, system_status_fixture(task_count: 193, uptime_milliseconds: 200_159)}
+
+        _client, ^device_id_2 ->
+          {:ok, system_status_fixture(task_count: 21, uptime_milliseconds: 10_249)}
+      end)
+
+      document = """
+      query {
+        devices {
+          edges {
+            node {
+              deviceId
+              systemStatus {
+                taskCount
+                uptimeMilliseconds
+              }
+            }
+          }
+        }
+      }
+      """
+
+      devices =
+        [document: document, tenant: tenant]
+        |> devices_query()
+        |> extract_result!()
+        |> extract_nodes!()
+
+      assert %{
+               "deviceId" => device_id_1,
+               "systemStatus" => %{"taskCount" => 193, "uptimeMilliseconds" => 200_159}
+             } in devices
+
+      assert %{
+               "deviceId" => device_id_2,
+               "systemStatus" => %{"taskCount" => 21, "uptimeMilliseconds" => 10_249}
+             } in devices
+    end
+
+    test "queries WiFi scan results", ctx do
+      %{tenant: tenant, device_id_1: device_id_1, device_id_2: device_id_2} = ctx
+
+      expect(Edgehog.Astarte.Device.WiFiScanResult, :get, 2, fn
+        _client, ^device_id_1 ->
+          {:ok, wifi_scan_results_fixture(connected: true, rssi: -40)}
+
+        _client, ^device_id_2 ->
+          {:ok, wifi_scan_results_fixture(connected: false, rssi: -78)}
+      end)
+
+      document = """
+      query {
+        devices {
+          edges {
+            node {
+              deviceId
+              wifiScanResults {
+                connected
+                rssi
+              }
+            }
+          }
+        }
+      }
+      """
+
+      devices =
+        [document: document, tenant: tenant]
+        |> devices_query()
+        |> extract_result!()
+        |> extract_nodes!()
+
+      assert %{
+               "deviceId" => device_id_1,
+               "wifiScanResults" => [%{"connected" => true, "rssi" => -40}]
+             } in devices
+
+      assert %{
+               "deviceId" => device_id_2,
+               "wifiScanResults" => [%{"connected" => false, "rssi" => -78}]
+             } in devices
     end
   end
 
-  describe "device OS info query" do
-    setup do
-      cluster = cluster_fixture()
+  describe "device groups field" do
+    import Edgehog.GroupsFixtures
 
-      {:ok, realm: realm_fixture(cluster)}
-    end
+    setup %{tenant: tenant} do
+      fixture_1 = device_fixture(tenant: tenant)
+      device_id_1 = fixture_1.device_id
+      fixture_2 = device_fixture(tenant: tenant)
+      device_id_2 = fixture_2.device_id
 
-    @os_info_query """
-    query ($id: ID!) {
-      device(id: $id) {
-        osInfo {
-          name
-          version
+      document = """
+      query {
+        devices {
+          edges {
+            node {
+              deviceId
+              deviceGroups {
+                name
+              }
+            }
+          }
         }
       }
-    }
-    """
+      """
 
-    test "returns OS info if available", %{conn: conn, api_path: api_path, realm: realm} do
-      %Device{
-        id: id
-      } = device_fixture(realm)
+      %{
+        device_1: fixture_1,
+        device_id_1: device_id_1,
+        device_2: fixture_2,
+        device_id_2: device_id_2,
+        tenant: tenant,
+        document: document
+      }
+    end
 
-      variables = %{id: Absinthe.Relay.Node.to_global_id(:device, id, EdgehogWeb.Schema)}
+    test "is empty with no groups", ctx do
+      %{tenant: tenant, document: document} = ctx
 
-      conn = get(conn, api_path, query: @os_info_query, variables: variables)
+      devices =
+        [document: document, tenant: tenant]
+        |> devices_query()
+        |> extract_result!()
+        |> extract_nodes!()
 
-      assert %{
-               "data" => %{
-                 "device" => %{
-                   "osInfo" => os_info
-                 }
-               }
-             } = json_response(conn, 200)
+      Enum.each(devices, &assert(&1["deviceGroups"] == []))
+    end
 
-      assert os_info["name"] == "esp-idf"
-      assert os_info["version"] == "v4.3.1"
+    test "returns matching groups", ctx do
+      %{
+        tenant: tenant,
+        device_1: device_1,
+        device_id_1: device_id_1,
+        device_2: device_2,
+        device_id_2: device_id_2,
+        document: document
+      } = ctx
+
+      _device_1_with_tags =
+        add_tags(device_1, ["foo", "bar"])
+
+      _device_2_with_tags =
+        add_tags(device_2, ["bar", "baz"])
+
+      _ = device_group_fixture(tenant: tenant, name: "foos", selector: ~s<"foo" in tags>)
+      _ = device_group_fixture(tenant: tenant, name: "bars", selector: ~s<"bar" in tags>)
+      _ = device_group_fixture(tenant: tenant, name: "bazs", selector: ~s<"baz" in tags>)
+
+      devices =
+        [document: document, tenant: tenant]
+        |> devices_query()
+        |> extract_result!()
+        |> extract_nodes!()
+
+      device_1_groups =
+        Enum.find_value(devices, &(&1["deviceId"] == device_id_1 && &1["deviceGroups"]))
+
+      assert length(device_1_groups) == 2
+      assert %{"name" => "foos"} in device_1_groups
+      assert %{"name" => "bars"} in device_1_groups
+
+      device_2_groups =
+        Enum.find_value(devices, &(&1["deviceId"] == device_id_2 && &1["deviceGroups"]))
+
+      assert length(device_2_groups) == 2
+      assert %{"name" => "bars"} in device_2_groups
+      assert %{"name" => "bazs"} in device_2_groups
     end
   end
 
-  describe "device Base Image query" do
-    setup do
-      cluster = cluster_fixture()
-
-      {:ok, realm: realm_fixture(cluster)}
-    end
-
-    @base_image_query """
-    query ($id: ID!) {
-      device(id: $id) {
-        baseImage {
-          name
-          version
-          buildId
-          fingerprint
+  defp devices_query(opts) do
+    default_document =
+      """
+      query Devices($filter: DeviceFilterInput, $sort: [DeviceSortInput]) {
+        devices(filter: $filter, sort: $sort) {
+          edges {
+            node {
+              name
+              deviceId
+              online
+              lastConnection
+              lastDisconnection
+              serialNumber
+            }
+          }
         }
       }
-    }
-    """
+      """
 
-    test "returns OS info if available", %{conn: conn, api_path: api_path, realm: realm} do
-      %Device{
-        id: id
-      } = device_fixture(realm)
+    {tenant, opts} = Keyword.pop!(opts, :tenant)
+    document = Keyword.get(opts, :document, default_document)
 
-      variables = %{id: Absinthe.Relay.Node.to_global_id(:device, id, EdgehogWeb.Schema)}
+    variables =
+      %{
+        "filter" => opts[:filter] || %{},
+        "sort" => opts[:sort] || []
+      }
 
-      conn = get(conn, api_path, query: @base_image_query, variables: variables)
-
-      assert %{
-               "data" => %{
-                 "device" => %{
-                   "baseImage" => base_image
-                 }
-               }
-             } = json_response(conn, 200)
-
-      assert base_image["name"] == "esp-idf"
-      assert base_image["version"] == "4.3.1"
-      assert base_image["buildId"] == "2022-01-01 12:00:00"
-
-      assert base_image["fingerprint"] ==
-               "b14c1457dc10469418b4154fef29a90e1ffb4dddd308bf0f2456d436963ef5b3"
-    end
+    Absinthe.run!(document, EdgehogWeb.Schema,
+      variables: variables,
+      context: %{tenant: tenant, actor: %{}}
+    )
   end
 
-  describe "device cellular connection query" do
-    setup do
-      cluster = cluster_fixture()
+  defp extract_result!(result) do
+    refute :errors in Map.keys(result)
+    assert %{data: %{"devices" => %{"edges" => devices}}} = result
+    assert devices
 
-      {:ok, realm: realm_fixture(cluster)}
-    end
-
-    @cellular_connection_query """
-    query ($id: ID!) {
-      device(id: $id) {
-        cellularConnection {
-          slot
-          apn
-          imei
-          imsi
-          carrier
-          cellId
-          mobileCountryCode
-          mobileNetworkCode
-          localAreaCode
-          registrationStatus
-          rssi
-          technology
-        }
-      }
-    }
-    """
-
-    test "returns cellular connection if available", %{
-      conn: conn,
-      api_path: api_path,
-      realm: realm
-    } do
-      %Device{
-        id: id
-      } = device_fixture(realm)
-
-      variables = %{id: Absinthe.Relay.Node.to_global_id(:device, id, EdgehogWeb.Schema)}
-
-      conn = get(conn, api_path, query: @cellular_connection_query, variables: variables)
-
-      assert %{
-               "data" => %{
-                 "device" => %{
-                   "cellularConnection" => [modem1, modem2, modem3]
-                 }
-               }
-             } = json_response(conn, 200)
-
-      assert modem1["slot"] == "modem_1"
-      assert modem1["apn"] == "company.com"
-      assert modem1["imei"] == "509504877678976"
-      assert modem1["imsi"] == "313460000000001"
-      assert modem1["carrier"] == "Carrier"
-      assert modem1["cellId"] == 170_402_199
-      assert modem1["mobileCountryCode"] == 310
-      assert modem1["mobileNetworkCode"] == 410
-      assert modem1["localAreaCode"] == 35_632
-      assert modem1["registrationStatus"] == "REGISTERED"
-      assert modem1["rssi"] == -60
-      assert modem1["technology"] == "GSM"
-
-      assert modem2["slot"] == "modem_2"
-      assert modem2["apn"] == "internet"
-      assert modem2["imei"] == "338897112874161"
-      assert modem2["registrationStatus"] == "NOT_REGISTERED"
-
-      assert modem3["slot"] == "modem_3"
-      assert modem3["apn"] == "internet"
-      assert modem3["imei"] == "338897112874162"
-      assert modem3["registrationStatus"] == nil
-    end
+    devices
   end
 
-  describe "device runtime info query" do
-    setup do
-      cluster = cluster_fixture()
-
-      {:ok, realm: realm_fixture(cluster)}
-    end
-
-    @runtime_info_query """
-    query ($id: ID!) {
-      device(id: $id) {
-        runtimeInfo {
-          name
-          version
-          environment
-          url
-        }
-      }
-    }
-    """
-
-    test "returns runtime info if available", %{conn: conn, api_path: api_path, realm: realm} do
-      %Device{
-        id: id
-      } = device_fixture(realm)
-
-      variables = %{id: Absinthe.Relay.Node.to_global_id(:device, id, EdgehogWeb.Schema)}
-
-      conn = get(conn, api_path, query: @runtime_info_query, variables: variables)
-
-      assert %{
-               "data" => %{
-                 "device" => %{
-                   "runtimeInfo" => runtime_info
-                 }
-               }
-             } = json_response(conn, 200)
-
-      assert runtime_info["name"] == "edgehog-esp32-device"
-      assert runtime_info["version"] == "0.1.0"
-      assert runtime_info["environment"] == "esp-idf v4.3"
-
-      assert runtime_info["url"] ==
-               "https://github.com/edgehog-device-manager/edgehog-esp32-device"
-    end
-  end
-
-  describe "device network interfaces query" do
-    setup do
-      cluster = cluster_fixture()
-
-      {:ok, realm: realm_fixture(cluster)}
-    end
-
-    @network_interfaces_query """
-    query ($id: ID!) {
-      device(id: $id) {
-        networkInterfaces {
-          name
-          macAddress
-          technology
-        }
-      }
-    }
-    """
-
-    test "returns network interfaces if available", %{
-      conn: conn,
-      api_path: api_path,
-      realm: realm
-    } do
-      %Device{
-        id: id
-      } = device_fixture(realm)
-
-      variables = %{id: Absinthe.Relay.Node.to_global_id(:device, id, EdgehogWeb.Schema)}
-
-      conn = get(conn, api_path, query: @network_interfaces_query, variables: variables)
-
-      assert %{
-               "data" => %{
-                 "device" => %{
-                   "networkInterfaces" => [interface1, interface2]
-                 }
-               }
-             } = json_response(conn, 200)
-
-      assert interface1["name"] == "enp2s0"
-      assert interface1["macAddress"] == "00:aa:bb:cc:dd:ee"
-      assert interface1["technology"] == "ETHERNET"
-
-      assert interface2["name"] == "wlp3s0"
-      assert interface2["macAddress"] == "00:aa:bb:cc:dd:ff"
-      assert interface2["technology"] == "WIFI"
-    end
-  end
-
-  describe "devices device_groups query" do
-    setup do
-      cluster = cluster_fixture()
-
-      {:ok, realm: realm_fixture(cluster)}
-    end
-
-    @groups_query """
-    query {
-      devices {
-        id
-        deviceGroups {
-          id
-          handle
-        }
-      }
-    }
-    """
-
-    test "returns the device groups", %{conn: conn, api_path: api_path, realm: realm} do
-      %DeviceGroup{id: foos_id} =
-        device_group_fixture(name: "Foos", handle: "foos", selector: ~s<"foo" in tags>)
-
-      foos_global_id = Absinthe.Relay.Node.to_global_id(:device_group, foos_id, EdgehogWeb.Schema)
-
-      %DeviceGroup{id: bars_id} =
-        device_group_fixture(name: "Bars", handle: "bars", selector: ~s<"bar" in tags>)
-
-      bars_global_id = Absinthe.Relay.Node.to_global_id(:device_group, bars_id, EdgehogWeb.Schema)
-
-      {:ok, %Device{id: device_1_id}} =
-        device_fixture(realm)
-        |> Devices.update_device(%{tags: ["foo", "bar"]})
-
-      device_1_global_id =
-        Absinthe.Relay.Node.to_global_id(:device, device_1_id, EdgehogWeb.Schema)
-
-      {:ok, %Device{id: device_2_id}} =
-        device_fixture(realm, name: "Device 2", device_id: "b6jrAd4QReC9PTolINIbIQ")
-        |> Devices.update_device(%{tags: ["foo"]})
-
-      device_2_global_id =
-        Absinthe.Relay.Node.to_global_id(:device, device_2_id, EdgehogWeb.Schema)
-
-      %Device{id: device_3_id} =
-        device_fixture(realm, name: "Device 3", device_id: "nBfAIS4bTa2D4siBfedeHA")
-
-      device_3_global_id =
-        Absinthe.Relay.Node.to_global_id(:device, device_3_id, EdgehogWeb.Schema)
-
-      conn = get(conn, api_path, query: @groups_query)
-
-      assert %{
-               "data" => %{
-                 "devices" => devices
-               }
-             } = json_response(conn, 200)
-
-      assert length(devices) == 3
-      device_1 = Enum.find(devices, &(&1["id"] == device_1_global_id))
-      assert length(device_1["deviceGroups"]) == 2
-      assert %{"handle" => "foos", "id" => foos_global_id} in device_1["deviceGroups"]
-      assert %{"handle" => "bars", "id" => bars_global_id} in device_1["deviceGroups"]
-
-      device_2 = Enum.find(devices, &(&1["id"] == device_2_global_id))
-      assert [%{"handle" => "foos", "id" => foos_global_id}] == device_2["deviceGroups"]
-
-      device_3 = Enum.find(devices, &(&1["id"] == device_3_global_id))
-      assert [] == device_3["deviceGroups"]
-    end
+  defp extract_nodes!(data) do
+    Enum.map(data, &Map.fetch!(&1, "node"))
   end
 end

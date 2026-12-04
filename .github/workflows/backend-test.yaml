@@ -1,7 +1,6 @@
-#
 # This file is part of Edgehog.
 #
-# Copyright 2021,2022 SECO Mind Srl
+# Copyright 2021-2026 SECO Mind Srl
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
@@ -16,126 +15,51 @@
 # limitations under the License.
 #
 # SPDX-License-Identifier: Apache-2.0
-#
 
-name: Build and Test Backend
-
+name: backend test
 on:
-  # Run when pushing to stable branches
-  push:
-    paths:
-    - 'backend/**'
-    - '.github/workflows/backend-test.yaml'
-    branches:
-    - 'main'
-  # Run on pull requests matching apps
-  pull_request:
-    paths:
-    - 'backend/**'
-    - '.github/workflows/backend-test.yaml'
-
+  workflow_call:
+  workflow_dispatch:
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash
+    working-directory: backend
 env:
-  elixir_version: "1.14"
-  otp_version: "25.1"
+  MIX_ENV: test
+  GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
 jobs:
-  test-dialyzer:
-    name: Check Dialyzer
-    runs-on: ubuntu-20.04
-    env:
-      MIX_ENV: ci
-    steps:
-    - uses: actions/checkout@v2
-
-    - uses: erlef/setup-beam@v1.13
-      with:
-        otp-version: ${{ env.otp_version }}
-        elixir-version: ${{ env.elixir_version }}
-
-    - uses: actions/cache@v2
-      with:
-        path: backend/deps
-        key: |
-          ${{ runner.os }}-dialyzer-mix-${{ env.otp_version }}-${{ env.elixir_version }}-${{ hashFiles(format('{0}{1}', github.workspace, '/backend/mix.lock')) }}
-        restore-keys: |
-          ${{ runner.os }}-dialyzer-mix-${{ env.otp_version }}-${{ env.elixir_version }}-
-    - uses: actions/cache@v2
-      with:
-        path: backend/_build
-        key: |
-          ${{ runner.os }}-dialyzer-_build-${{ env.otp_version }}-${{ env.elixir_version }}-${{ github.sha }}
-        restore-keys: |
-          ${{ runner.os }}-dialyzer-_build-${{ env.otp_version }}-${{ env.elixir_version }}-
-
-    - name: Install Dependencies
-      working-directory: ./backend
-      run: mix deps.get
-
-    # Don't cache PLTs based on mix.lock hash, as Dialyzer can incrementally update even old ones
-    # Cache key based on Elixir & Erlang version (also useful when running in matrix)
-    - name: Restore PLT cache
-      uses: actions/cache@v2
-      id: plt_cache
-      with:
-        path: backend/priv/plts
-        key: |
-          ${{ runner.os }}-dialyzer-plt-${{ env.otp_version }}-${{ env.elixir_version }}
-        restore-keys: |
-          ${{ runner.os }}-dialyzer-plt-${{ env.otp_version }}-${{ env.elixir_version }}
-
-    # Create PLTs if no cache was found
-    - name: Create PLTs
-      working-directory: ./backend
-      if: steps.plt_cache.outputs.cache-hit != 'true'
-      run: mkdir -p priv/plts && mix dialyzer --plt
-
-    - name: Run dialyzer
-      working-directory: ./backend
-      run: mix dialyzer
-
-  test-coverage:
-    name: Build and Test
+  test:
     runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        postgres: [16, 17]
     services:
       postgres:
-        image: postgres:14
+        image: postgres:${{ matrix.postgres }}
         env:
           POSTGRES_PASSWORD: postgres
         ports:
-        - 5432:5432
+          - 5432:5432
         options: >-
           --health-cmd pg_isready
           --health-interval 10s
           --health-timeout 5s
           --health-retries 5
-    env:
-      MIX_ENV: test
-      GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
     steps:
-    - uses: actions/checkout@v2
-    - uses: actions/cache@v1
-      with:
-        path: backend/deps
-        key: ${{ runner.os }}-deps-${{ env.otp_version }}-${{ env.elixir_version }}-${{ hashFiles(format('{0}{1}{2}', github.workspace, '/backend/', '/mix.lock')) }}
-    - uses: actions/cache@v1
-      with:
-        path: backend/_build
-        key: ${{ runner.os }}-_build-${{ env.otp_version }}-${{ env.elixir_version }}
-    - uses: erlef/setup-beam@v1.13
-      with:
-        otp-version: ${{ env.otp_version }}
-        elixir-version: ${{ env.elixir_version }}
-    - name: Install Dependencies
-      working-directory: backend
-      run: mix deps.get
-    - name: Check formatting
-      working-directory: backend
-      run: mix format --check-formatted
-    - name: Run Credo code analysis
-      working-directory: backend
-      run: mix credo
-    - name: Compile
-      working-directory: backend
-      run: mix do compile
-    - name: Test
-      working-directory: backend
-      run: mix coveralls.github --exclude wip -o coverage_results
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          submodules: recursive
+
+      - name: Optimize Cache
+        uses: ./.github/actions/restore-cache-mtimes
+
+      - uses: team-alembic/staple-actions/actions/mix-test@d0100ed95465c8874abf7e7a0e3a95d0402ca010 # main
+        with:
+          working-directory: backend
+          mix-env: test
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres

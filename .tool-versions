@@ -1,6 +1,9 @@
-# SPDX-FileCopyrightText: 2021 SECO Mind Srl
+# SPDX-FileCopyrightText: 2021 - 2026 SECO Mind Srl
 # SPDX-License-Identifier: CC0-1.0
 
-erlang 25.1.1
-elixir 1.14.0-otp-25
-nodejs 16.13.0
+erlang 28.5
+elixir 1.20.5
+nodejs 24.22.0
+postgres 18.0
+dprint 0.58.0
+typos 1.50.3

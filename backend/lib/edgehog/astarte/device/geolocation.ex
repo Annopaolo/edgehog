@@ -19,6 +19,7 @@
 #
 
 defmodule Edgehog.Astarte.Device.Geolocation do
+  @moduledoc false
   @behaviour Edgehog.Astarte.Device.Geolocation.Behaviour
 
   alias Astarte.Client.AppEngine
@@ -28,7 +29,7 @@ defmodule Edgehog.Astarte.Device.Geolocation do
 
   def get(%AppEngine{} = client, device_id) do
     with {:ok, %{"data" => data}} <-
-           AppEngine.Devices.get_datastream_data(client, device_id, @interface, limit: 1) do
+           AppEngine.Devices.get_datastream_data(client, device_id, @interface, query: [limit: 1]) do
       parse_data(data)
     end
   end
@@ -42,6 +43,7 @@ defmodule Edgehog.Astarte.Device.Geolocation do
         # https://github.com/astarte-platform/astarte/issues/707
         {sensor_id, sensor_data} -> parse_sensor_data(sensor_id, sensor_data)
       end)
+      |> Enum.reject(&(is_nil(&1.latitude) or is_nil(&1.longitude)))
 
     {:ok, sensors_positions}
   end

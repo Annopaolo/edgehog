@@ -1,0 +1,14 @@
+{
+  "artifactDirectory": "./src/api/__generated__",
+  "customScalarTypes": {
+    "DateTime": "string",
+    "Upload": "File"
+  },
+  "eagerEsModules": true,
+  "language": "typescript",
+  "typescriptExcludeUndefinedFromNullableUnion": true,
+  "noFutureProofEnums": true,
+  "schema": "./src/api/schema.graphql",
+  "src": "./src",
+  "excludes": ["**/__generated__/**"]
+}

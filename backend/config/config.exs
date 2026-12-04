@@ -1,7 +1,7 @@
 #
 # This file is part of Edgehog.
 #
-# Copyright 2021 SECO Mind Srl
+# Copyright 2021 - 2026 SECO Mind Srl
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
@@ -27,15 +27,40 @@
 # General application configuration
 import Config
 
-config :edgehog,
-  ecto_repos: [Edgehog.Repo]
+allowed_algos = [
+  "ES256",
+  "ES384",
+  "ES512",
+  "PS256",
+  "PS384",
+  "PS512",
+  "RS256",
+  "RS384",
+  "RS512"
+]
 
-# Configures the endpoint
-config :edgehog, EdgehogWeb.Endpoint,
-  url: [host: "localhost"],
-  render_errors: [view: EdgehogWeb.ErrorView, accepts: ~w(json), layout: false],
-  pubsub_server: Edgehog.PubSub,
-  live_view: [signing_salt: "aiSLZVyY"]
+resource_section_order = [
+  :resource,
+  :graphql,
+  :json_api,
+  :code_interface,
+  :actions,
+  :validations,
+  :preparations,
+  :attributes,
+  :relationships,
+  :calculations,
+  :aggregates,
+  :identities,
+  :changes,
+  :pub_sub,
+  :multitenancy,
+  :postgres
+]
+
+config :ash, :custom_types, id: Edgehog.Types.Id
+config :ash, :default_belongs_to_type, :integer
+config :ash, :default_string_length_count, :codepoints
 
 # Configures the mailer
 #
@@ -44,36 +69,7 @@ config :edgehog, EdgehogWeb.Endpoint,
 #
 # For production it's recommended to configure a different adapter
 # at the `config/runtime.exs`.
-config :edgehog, Edgehog.Mailer, adapter: Swoosh.Adapters.Local
-
-# Swoosh API client is needed for adapters other than SMTP.
-config :swoosh, :api_client, false
-
-# Configures Elixir's Logger
-config :logger, :console,
-  format: "$time $metadata[$level] $message\n",
-  metadata: [:module, :function, :request_id, :tag, :tenant, :realm]
-
-# Use Jason for JSON parsing in Phoenix
-config :phoenix, :json_library, Jason
-
-config :tesla, :adapter, {Tesla.Adapter.Finch, name: EdgehogFinch}
-
-config :ex_aws,
-  json_codec: Jason
-
-config :edgehog, EdgehogWeb.Auth.Token,
-  allowed_algos: [
-    "ES256",
-    "ES384",
-    "ES512",
-    "PS256",
-    "PS384",
-    "PS512",
-    "RS256",
-    "RS384",
-    "RS512"
-  ]
+config :ash_graphql, :subscriptions, true
 
 # Prometheus metrics
 config :edgehog, Edgehog.PromEx,
@@ -82,6 +78,94 @@ config :edgehog, Edgehog.PromEx,
   drop_metrics_groups: [],
   grafana: :disabled,
   metrics_server: :disabled
+
+config :edgehog, EdgehogWeb.AdminAPI.Auth.Token,
+  allowed_algos: allowed_algos,
+  secret_key: {Edgehog.Config, :admin_jwk!, []}
+
+config :edgehog, EdgehogWeb.Auth.Token, allowed_algos: allowed_algos
+
+# Configures the endpoint
+config :edgehog, EdgehogWeb.Endpoint,
+  url: [host: "localhost"],
+  render_errors: [view: EdgehogWeb.ErrorView, accepts: ~w(json), layout: false],
+  pubsub_server: Edgehog.PubSub,
+  live_view: [signing_salt: "aiSLZVyY"]
+
+config :edgehog, Oban,
+  engine: Oban.Engines.Basic,
+  notifier: Oban.Notifiers.Postgres,
+  queues: [campaigns: [limit: 50]],
+  repo: Edgehog.Repo
+
+config :edgehog, :ash_domains, [
+  Edgehog.Astarte,
+  Edgehog.Actors,
+  Edgehog.Audit,
+  Edgehog.BaseImages,
+  Edgehog.Campaigns,
+  Edgehog.Containers,
+  Edgehog.Devices,
+  Edgehog.Files,
+  Edgehog.Forwarder,
+  Edgehog.Groups,
+  Edgehog.Labeling,
+  Edgehog.OSManagement,
+  Edgehog.Tenants,
+  Edgehog.Triggers
+]
+
+config :edgehog, :edgehog_forwarder, %{
+  hostname: "localhost",
+  port: 4001,
+  secure_sessions?: false,
+  enabled?: true
+}
+
+config :edgehog, :triggers, Edgehog.Triggers
+
+config :edgehog,
+  ecto_repos: [Edgehog.Repo]
+
+config :ex_aws,
+  json_codec: Jason
+
+# Configures Elixir's Logger
+config :logger, :console,
+  format: "$time $metadata[$level] $message\n",
+  metadata: [
+    :module,
+    :function,
+    :request_id,
+    :tag,
+    :tenant_id,
+    :tenant,
+    :action,
+    :resource
+  ]
+
+config :mime, :extensions, %{
+  "json" => "application/vnd.api+json"
+}
+
+config :mime, :types, %{
+  "application/vnd.api+json" => ["json"]
+}
+
+# Use Jason for JSON parsing in Phoenix
+config :phoenix, :json_library, Jason
+
+config :spark, :formatter,
+  remove_parens?: true,
+  "Ash.Resource": [
+    section_order: resource_section_order
+  ],
+  "Edgehog.MultitenantResource": [
+    type: Ash.Resource,
+    section_order: resource_section_order
+  ]
+
+config :tesla, :adapter, {Tesla.Adapter.Finch, name: EdgehogFinch, receive_timeout: 300_000}
 
 # Import environment specific config. This must remain at the bottom
 # of this file so it overrides the configuration defined above.

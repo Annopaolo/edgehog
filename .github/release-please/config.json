@@ -1,0 +1,34 @@
+{
+  "bump-minor-pre-major": true,
+  "pull-request-header": ":package: New release available",
+  "pull-request-title-pattern": "chore${scope}: release${component} ${version} - ${branch?}",
+  "packages": {
+    "backend": {
+      "package-name": "backend",
+      "release-type": "elixir",
+      "component": "backend",
+      "include-component-in-tag": false
+    },
+    "frontend": {
+      "package-name": "frontend",
+      "release-type": "node",
+      "component": "frontend",
+      "include-component-in-tag": false
+    }
+  },
+  "plugins": [
+    {
+      "type": "linked-versions",
+      "groupName": "edgehog",
+      "tagName": "v${version}",
+      "components": ["backend", "frontend"]
+    }
+  ],
+  "extra-files": [
+    {
+      "type": "generic",
+      "path": "docs/pages/admin/deploying_with_kubernetes.md"
+    }
+  ],
+  "$schema": "https://raw.githubusercontent.com/googleapis/release-please/main/schemas/config.json"
+}

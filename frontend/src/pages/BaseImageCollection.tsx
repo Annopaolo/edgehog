@@ -1,77 +1,114 @@
-/*
-  This file is part of Edgehog.
-
-  Copyright 2023 SECO Mind Srl
-
-  Licensed under the Apache License, Version 2.0 (the "License");
-  you may not use this file except in compliance with the License.
-  You may obtain a copy of the License at
-
-    http://www.apache.org/licenses/LICENSE-2.0
-
-  Unless required by applicable law or agreed to in writing, software
-  distributed under the License is distributed on an "AS IS" BASIS,
-  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-  See the License for the specific language governing permissions and
-  limitations under the License.
-
-  SPDX-License-Identifier: Apache-2.0
-*/
+// This file is part of Edgehog.
+//
+// Copyright 2023-2026 SECO Mind Srl
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//    http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+//
+// SPDX-License-Identifier: Apache-2.0
 
 import { Suspense, useCallback, useEffect, useState } from "react";
-import { useParams } from "react-router-dom";
 import { ErrorBoundary } from "react-error-boundary";
-import graphql from "babel-plugin-relay/macro";
+import { FormattedMessage } from "react-intl";
+import type { PreloadedQuery } from "react-relay/hooks";
 import {
+  ConnectionHandler,
+  graphql,
   useMutation,
+  usePaginationFragment,
   usePreloadedQuery,
   useQueryLoader,
-  PreloadedQuery,
 } from "react-relay/hooks";
-import { FormattedMessage } from "react-intl";
-import _ from "lodash";
+import { useParams } from "react-router-dom";
+import { Card } from "react-bootstrap";
 
+import { BaseImageCollection_BaseImagesFragment$key } from "@/api/__generated__/BaseImageCollection_BaseImagesFragment.graphql";
+import type { BaseImageCollection_deleteBaseImageCollection_Mutation } from "@/api/__generated__/BaseImageCollection_deleteBaseImageCollection_Mutation.graphql";
 import type {
   BaseImageCollection_getBaseImageCollection_Query,
   BaseImageCollection_getBaseImageCollection_Query$data,
-} from "api/__generated__/BaseImageCollection_getBaseImageCollection_Query.graphql";
-import type { BaseImageCollection_updateBaseImageCollection_Mutation } from "api/__generated__/BaseImageCollection_updateBaseImageCollection_Mutation.graphql";
-import type { BaseImageCollection_deleteBaseImageCollection_Mutation } from "api/__generated__/BaseImageCollection_deleteBaseImageCollection_Mutation.graphql";
-import { Link, Route, useNavigate } from "Navigation";
-import Alert from "components/Alert";
-import BaseImagesTable from "components/BaseImagesTable";
-import Button from "components/Button";
-import Center from "components/Center";
-import DeleteModal from "components/DeleteModal";
-import Page from "components/Page";
-import Result from "components/Result";
-import Spinner from "components/Spinner";
-import UpdateBaseImageCollectionForm from "forms/UpdateBaseImageCollection";
-import type { BaseImageCollectionChanges } from "forms/UpdateBaseImageCollection";
+} from "@/api/__generated__/BaseImageCollection_getBaseImageCollection_Query.graphql";
+import type { BaseImageCollection_updateBaseImageCollection_Mutation } from "@/api/__generated__/BaseImageCollection_updateBaseImageCollection_Mutation.graphql";
+import { BaseImages_PaginationQuery } from "@/api/__generated__/BaseImages_PaginationQuery.graphql";
+
+import { Link, Route, useNavigate } from "@/Navigation";
+import Alert from "@/components/ui/alert/Alert";
+import BaseImagesTable from "@/components/apps/releases/base-images-table/BaseImagesTable";
+import Button from "@/components/ui/button/Button";
+import Center from "@/components/ui/center/Center";
+import DeleteModal from "@/components/ui/delete-modal/DeleteModal";
+import Page from "@/components/ui/page/Page";
+import Result from "@/components/ui/result/Result";
+import Spinner from "@/components/ui/spinner/Spinner";
+import { RECORDS_TO_LOAD_FIRST } from "@/constants";
+import type { BaseImageCollectionChanges } from "@/forms/UpdateBaseImageCollection";
+import UpdateBaseImageCollectionForm from "@/forms/UpdateBaseImageCollection";
+import useRelayConnectionPagination from "@/hooks/useRelayConnectionPagination";
 
 const GET_BASE_IMAGE_COLLECTION_QUERY = graphql`
-  query BaseImageCollection_getBaseImageCollection_Query($id: ID!) {
-    baseImageCollection(id: $id) {
+  query BaseImageCollection_getBaseImageCollection_Query(
+    $baseImageCollectionId: ID!
+    $first: Int
+    $after: String
+    $filter: BaseImageFilterInput = {}
+  ) {
+    baseImageCollection(id: $baseImageCollectionId) {
       id
       name
       handle
-      systemModel {
-        name
+      ...UpdateBaseImageCollection_SystemModelFragment
+      ...BaseImageCollection_BaseImagesFragment
+        @arguments(first: $first, after: $after, filter: $filter)
+    }
+  }
+`;
+
+/* eslint-disable relay/unused-fields */
+const BASE_IMAGES_FRAGMENT = graphql`
+  fragment BaseImageCollection_BaseImagesFragment on BaseImageCollection
+  @refetchable(queryName: "BaseImages_PaginationQuery")
+  @argumentDefinitions(
+    first: { type: "Int" }
+    after: { type: "String" }
+    filter: { type: "BaseImageFilterInput", defaultValue: {} }
+  ) {
+    id
+    baseImages(first: $first, after: $after, filter: $filter)
+      @connection(key: "BaseImageCollection_baseImages") {
+      edges {
+        node {
+          __typename
+        }
       }
-      ...BaseImagesTable_BaseImagesFragment
+      ...BaseImagesTable_BaseImageEdgeFragment
     }
   }
 `;
 
 const UPDATE_BASE_IMAGE_COLLECTION_MUTATION = graphql`
   mutation BaseImageCollection_updateBaseImageCollection_Mutation(
+    $baseImageCollectionId: ID!
+    $first: Int
+    $after: String
     $input: UpdateBaseImageCollectionInput!
   ) {
-    updateBaseImageCollection(input: $input) {
-      baseImageCollection {
+    updateBaseImageCollection(id: $baseImageCollectionId, input: $input) {
+      result {
         id
         name
         handle
+        ...UpdateBaseImageCollection_SystemModelFragment
+        ...BaseImageCollection_BaseImagesFragment
+          @arguments(first: $first, after: $after, filter: {})
       }
     }
   }
@@ -79,15 +116,73 @@ const UPDATE_BASE_IMAGE_COLLECTION_MUTATION = graphql`
 
 const DELETE_BASE_IMAGE_COLLECTION_MUTATION = graphql`
   mutation BaseImageCollection_deleteBaseImageCollection_Mutation(
-    $input: DeleteBaseImageCollectionInput!
+    $baseImageCollectionId: ID!
   ) {
-    deleteBaseImageCollection(input: $input) {
-      baseImageCollection {
+    deleteBaseImageCollection(id: $baseImageCollectionId) {
+      result {
         id
       }
     }
   }
 `;
+interface BaseImagesLayoutContainerProps {
+  baseImageCollectionRef: BaseImageCollection_BaseImagesFragment$key;
+  searchText: string | null;
+  onSearchChange: (text: string) => void;
+}
+const BaseImagesLayoutContainer = ({
+  baseImageCollectionRef,
+  searchText,
+  onSearchChange,
+}: BaseImagesLayoutContainerProps) => {
+  const { data, loadNext, hasNext, isLoadingNext, refetch } =
+    usePaginationFragment<
+      BaseImages_PaginationQuery,
+      BaseImageCollection_BaseImagesFragment$key
+    >(BASE_IMAGES_FRAGMENT, baseImageCollectionRef);
+
+  const { onLoadMore } = useRelayConnectionPagination({
+    hasNext,
+    isLoadingNext,
+    loadNext,
+    refetch,
+    searchText,
+    buildFilter: (text) => {
+      if (text === "") {
+        return undefined;
+      }
+
+      return {
+        or: [
+          { version: { ilike: `%${text}%` } },
+          { url: { ilike: `%${text}%` } },
+          {
+            startingVersionRequirement: {
+              ilike: `%${text}%`,
+            },
+          },
+        ],
+      };
+    },
+  });
+
+  const baseImagesRef = data?.baseImages;
+
+  if (!baseImagesRef) {
+    return null;
+  }
+
+  return (
+    <BaseImagesTable
+      baseImagesRef={baseImagesRef}
+      baseImageCollectionId={data?.id}
+      loading={isLoadingNext}
+      onLoadMore={onLoadMore}
+      searchText={searchText ?? ""}
+      onSearchChange={onSearchChange}
+    />
+  );
+};
 
 type BaseImageCollectionContentProps = {
   baseImageCollection: NonNullable<
@@ -102,6 +197,7 @@ const BaseImageCollectionContent = ({
   const navigate = useNavigate();
   const [showDeleteModal, setShowDeleteModal] = useState(false);
   const [errorFeedback, setErrorFeedback] = useState<React.ReactNode>(null);
+  const [searchText, setSearchText] = useState<string | null>(null);
 
   const handleShowDeleteModal = useCallback(() => {
     setShowDeleteModal(true);
@@ -109,52 +205,50 @@ const BaseImageCollectionContent = ({
 
   const [deleteBaseImageCollection, isDeletingBaseImageCollection] =
     useMutation<BaseImageCollection_deleteBaseImageCollection_Mutation>(
-      DELETE_BASE_IMAGE_COLLECTION_MUTATION
+      DELETE_BASE_IMAGE_COLLECTION_MUTATION,
     );
 
   const handleDeleteBaseImageCollection = useCallback(() => {
-    const input = {
-      baseImageCollectionId,
-    };
     deleteBaseImageCollection({
-      variables: { input },
-      onCompleted(data, errors) {
-        if (errors) {
-          const errorFeedback = errors
-            .map((error) => error.message)
-            .join(". \n");
-          setErrorFeedback(errorFeedback);
-          return setShowDeleteModal(false);
+      variables: { baseImageCollectionId },
+      onCompleted(_data, errors) {
+        if (!errors || errors.length === 0 || errors[0].code === "not_found") {
+          return navigate({ route: Route.baseImageCollections });
         }
-        navigate({ route: Route.baseImageCollections });
+
+        const errorFeedback = errors
+          .map(({ fields, message }) =>
+            fields.length ? `${fields.join(" ")} ${message}` : message,
+          )
+          .join(". \n");
+        setErrorFeedback(errorFeedback);
+        setShowDeleteModal(false);
       },
       onError() {
         setErrorFeedback(
           <FormattedMessage
             id="pages.BaseImageCollection.deletionErrorFeedback"
             defaultMessage="Could not delete the Base Image Collection, please try again."
-          />
+          />,
         );
         setShowDeleteModal(false);
       },
-      updater(store) {
-        const baseImageCollection = store
-          .getRootField("deleteBaseImageCollection")
-          .getLinkedRecord("baseImageCollection");
-        const baseImageCollectionId = baseImageCollection.getDataID();
+      updater(store, data) {
+        const baseImageCollectionId =
+          data?.deleteBaseImageCollection?.result?.id;
+        if (!baseImageCollectionId) {
+          return;
+        }
+
         const root = store.getRoot();
 
-        const baseImageCollections = root.getLinkedRecords(
-          "baseImageCollections"
+        const connection = ConnectionHandler.getConnection(
+          root,
+          "BaseImageCollectionsTable_baseImageCollections",
         );
-        if (baseImageCollections) {
-          root.setLinkedRecords(
-            baseImageCollections.filter(
-              (baseImageCollection) =>
-                baseImageCollection.getDataID() !== baseImageCollectionId
-            ),
-            "baseImageCollections"
-          );
+
+        if (connection) {
+          ConnectionHandler.deleteNode(connection, baseImageCollectionId);
         }
 
         store.delete(baseImageCollectionId);
@@ -164,21 +258,23 @@ const BaseImageCollectionContent = ({
 
   const [updateBaseImageCollection, isUpdatingBaseImageCollection] =
     useMutation<BaseImageCollection_updateBaseImageCollection_Mutation>(
-      UPDATE_BASE_IMAGE_COLLECTION_MUTATION
+      UPDATE_BASE_IMAGE_COLLECTION_MUTATION,
     );
 
   const handleUpdateBaseImageCollection = useCallback(
-    (baseImageCollection: BaseImageCollectionChanges) => {
-      const input = {
-        baseImageCollectionId,
-        ...baseImageCollection,
-      };
+    (changes: BaseImageCollectionChanges) => {
       updateBaseImageCollection({
-        variables: { input },
-        onCompleted(data, errors) {
+        variables: {
+          baseImageCollectionId,
+          input: changes,
+          first: 10_000,
+        },
+        onCompleted(_data, errors) {
           if (errors) {
             const errorFeedback = errors
-              .map((error) => error.message)
+              .map(({ fields, message }) =>
+                fields.length ? `${fields.join(" ")} ${message}` : message,
+              )
               .join(". \n");
             return setErrorFeedback(errorFeedback);
           }
@@ -189,12 +285,12 @@ const BaseImageCollectionContent = ({
             <FormattedMessage
               id="pages.BaseImageCollection.updateErrorFeedback"
               defaultMessage="Could not update the Base Image Collection, please try again."
-            />
+            />,
           );
         },
       });
     },
-    [updateBaseImageCollection, baseImageCollectionId]
+    [updateBaseImageCollection, baseImageCollectionId],
   );
 
   return (
@@ -209,45 +305,43 @@ const BaseImageCollectionContent = ({
         >
           {errorFeedback}
         </Alert>
-        <div className="mb-3">
+        <Card className="h-100 border-0 p-3 shadow-sm mb-3">
           <UpdateBaseImageCollectionForm
-            initialData={_.pick(baseImageCollection, [
-              "name",
-              "handle",
-              "systemModel",
-            ])}
+            baseImageCollectionRef={baseImageCollection}
             onSubmit={handleUpdateBaseImageCollection}
             onDelete={handleShowDeleteModal}
             isLoading={isUpdatingBaseImageCollection}
           />
-        </div>
-        <hr className="bg-secondary border-2 border-top border-secondary" />
-        <div className="d-flex justify-content-between align-items-center gap-2">
-          <h3>
-            <FormattedMessage
-              id="pages.BaseImageCollection.baseImagesLabel"
-              defaultMessage="Base Images"
-            />
-          </h3>
-          <Button
-            variant="secondary"
-            as={Link}
-            route={Route.baseImagesNew}
-            params={{ baseImageCollectionId }}
-          >
-            <FormattedMessage
-              id="pages.BaseImageCollection.createBaseImageButton"
-              defaultMessage="Create Base Image"
-            />
-          </Button>
-        </div>
-        <BaseImagesTable
-          baseImageCollectionRef={baseImageCollection}
-          hideSearch
-        />
+        </Card>
+        <Card className="gap-2 border-0 shadow-sm flex-grow-1 p-4 pt-2">
+          <div className="d-flex justify-content-between align-items-center gap-2">
+            <h3>
+              <FormattedMessage
+                id="pages.BaseImageCollection.baseImagesLabel"
+                defaultMessage="Base Images"
+              />
+            </h3>
+            <Button
+              variant="secondary"
+              as={Link}
+              route={Route.baseImagesNew}
+              params={{ baseImageCollectionId }}
+            >
+              <FormattedMessage
+                id="pages.BaseImageCollection.createBaseImageButton"
+                defaultMessage="Create Base Image"
+              />
+            </Button>
+          </div>
+          <BaseImagesLayoutContainer
+            baseImageCollectionRef={baseImageCollection}
+            searchText={searchText}
+            onSearchChange={setSearchText}
+          />
+        </Card>
         {showDeleteModal && (
           <DeleteModal
-            confirmText={baseImageCollection.handle}
+            confirmText={baseImageCollection?.handle || ""}
             onCancel={() => setShowDeleteModal(false)}
             onConfirm={handleDeleteBaseImageCollection}
             isDeleting={isDeletingBaseImageCollection}
@@ -284,10 +378,11 @@ type BaseImageCollectionWrapperProps = {
 const BaseImageCollectionWrapper = ({
   getBaseImageCollectionQuery,
 }: BaseImageCollectionWrapperProps) => {
-  const { baseImageCollection } = usePreloadedQuery(
-    GET_BASE_IMAGE_COLLECTION_QUERY,
-    getBaseImageCollectionQuery
-  );
+  const { baseImageCollection } =
+    usePreloadedQuery<BaseImageCollection_getBaseImageCollection_Query>(
+      GET_BASE_IMAGE_COLLECTION_QUERY,
+      getBaseImageCollectionQuery,
+    );
 
   if (!baseImageCollection) {
     return (
@@ -319,15 +414,17 @@ const BaseImageCollectionPage = () => {
 
   const [getBaseImageCollectionQuery, getBaseImageCollection] =
     useQueryLoader<BaseImageCollection_getBaseImageCollection_Query>(
-      GET_BASE_IMAGE_COLLECTION_QUERY
+      GET_BASE_IMAGE_COLLECTION_QUERY,
     );
 
-  const fetchBaseImageCollection = useCallback(() => {
-    getBaseImageCollection(
-      { id: baseImageCollectionId },
-      { fetchPolicy: "network-only" }
-    );
-  }, [getBaseImageCollection, baseImageCollectionId]);
+  const fetchBaseImageCollection = useCallback(
+    () =>
+      getBaseImageCollection(
+        { baseImageCollectionId, first: RECORDS_TO_LOAD_FIRST },
+        { fetchPolicy: "network-only" },
+      ),
+    [getBaseImageCollection, baseImageCollectionId],
+  );
 
   useEffect(fetchBaseImageCollection, [fetchBaseImageCollection]);
 

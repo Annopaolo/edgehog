@@ -39,18 +39,24 @@ defmodule Edgehog.BaseImagesFixtures do
   @doc """
   Generate a base_image_collection.
   """
-  def base_image_collection_fixture(system_model, attrs \\ %{}) do
-    attrs =
-      attrs
-      |> Enum.into(%{
+  def base_image_collection_fixture(opts \\ []) do
+    {tenant, opts} = Keyword.pop!(opts, :tenant)
+
+    {system_model_id, opts} =
+      Keyword.pop_lazy(opts, :system_model_id, fn ->
+        [tenant: tenant] |> DevicesFixtures.system_model_fixture() |> Map.fetch!(:id)
+      end)
+
+    params =
+      Enum.into(opts, %{
         handle: unique_base_image_collection_handle(),
-        name: unique_base_image_collection_name()
+        name: unique_base_image_collection_name(),
+        system_model_id: system_model_id
       })
 
-    {:ok, base_image_collection} =
-      Edgehog.BaseImages.create_base_image_collection(system_model, attrs)
-
-    base_image_collection
+    Edgehog.BaseImages.BaseImageCollection
+    |> Ash.Changeset.for_create(:create, params, tenant: tenant)
+    |> Ash.create!()
   end
 
   @doc """
@@ -61,30 +67,23 @@ defmodule Edgehog.BaseImagesFixtures do
   @doc """
   Generate a base_image.
   """
-  def base_image_fixture(attrs \\ []) do
-    # TODO: the lazy creation of nested resources should be pushed up to their relative
-    # fixtures. Do this in a second pass to avoid lots of unrelated noise in the PR.
-    base_image_collection =
-      Keyword.get_lazy(attrs, :base_image_collection, fn ->
-        system_model =
-          Keyword.get_lazy(attrs, :system_model, fn ->
-            hardware_type =
-              Keyword.get_lazy(attrs, :hardware_type, &DevicesFixtures.hardware_type_fixture/0)
+  def base_image_fixture(opts \\ []) do
+    {tenant, opts} = Keyword.pop!(opts, :tenant)
 
-            DevicesFixtures.system_model_fixture(hardware_type)
-          end)
-
-        base_image_collection_fixture(system_model)
+    {base_image_collection_id, opts} =
+      Keyword.pop_lazy(opts, :base_image_collection_id, fn ->
+        [tenant: tenant] |> base_image_collection_fixture() |> Map.fetch!(:id)
       end)
 
-    attrs =
-      Enum.into(attrs, %{
+    params =
+      Enum.into(opts, %{
         version: unique_base_image_version(),
-        file: %Plug.Upload{path: "/tmp/ota.bin", filename: "ota.bin"}
+        url: "https://example.com/ota.bin",
+        base_image_collection_id: base_image_collection_id
       })
 
-    {:ok, base_image} = Edgehog.BaseImages.create_base_image(base_image_collection, attrs)
-
-    base_image
+    Edgehog.BaseImages.BaseImage
+    |> Ash.Changeset.for_create(:create_fixture, params, tenant: tenant)
+    |> Ash.create!()
   end
 end

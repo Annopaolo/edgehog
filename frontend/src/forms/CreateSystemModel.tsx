@@ -1,159 +1,192 @@
-/*
-  This file is part of Edgehog.
+// This file is part of Edgehog.
+//
+// Copyright 2021 - 2026 SECO Mind Srl
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//    http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+//
+// SPDX-License-Identifier: Apache-2.0
 
-  Copyright 2021 SECO Mind Srl
-
-  Licensed under the Apache License, Version 2.0 (the "License");
-  you may not use this file except in compliance with the License.
-  You may obtain a copy of the License at
-
-    http://www.apache.org/licenses/LICENSE-2.0
-
-  Unless required by applicable law or agreed to in writing, software
-  distributed under the License is distributed on an "AS IS" BASIS,
-  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-  See the License for the specific language governing permissions and
-  limitations under the License.
-
-  SPDX-License-Identifier: Apache-2.0
-*/
-
-import React, { useCallback } from "react";
-import { useForm, useFieldArray } from "react-hook-form";
+import { useCallback, useMemo, useState } from "react";
+import { useForm, useFieldArray, useWatch } from "react-hook-form";
+import { zodResolver } from "@hookform/resolvers/zod";
 import { FormattedMessage, useIntl } from "react-intl";
-import { yupResolver } from "@hookform/resolvers/yup";
+import { graphql, usePaginationFragment } from "react-relay/hooks";
 
-import Button from "components/Button";
-import CloseButton from "components/CloseButton";
-import Col from "components/Col";
-import Figure from "components/Figure";
-import Form from "components/Form";
-import Icon from "components/Icon";
-import Row from "components/Row";
-import Spinner from "components/Spinner";
-import Stack from "components/Stack";
-import { systemModelHandleSchema, messages, yup } from "forms";
+import type {
+  CreateSystemModel_OptionsFragment$data,
+  CreateSystemModel_OptionsFragment$key,
+} from "@/api/__generated__/CreateSystemModel_OptionsFragment.graphql";
+import type { CreateSystemModel_PaginationQuery } from "@/api/__generated__/CreateSystemModel_PaginationQuery.graphql";
 
-const FormRow = ({
-  id,
-  label,
-  children,
-}: {
-  id: string;
-  label: React.ReactNode;
-  children: React.ReactNode;
-}) => (
-  <Form.Group as={Row} controlId={id}>
-    <Form.Label column sm={3}>
-      {label}
-    </Form.Label>
-    <Col sm={9}>{children}</Col>
-  </Form.Group>
-);
+import Button from "@/components/ui/button/Button";
+import CloseButton from "@/components/ui/close-button/CloseButton";
+import Col from "@/components/ui/col/Col";
+import Figure from "@/components/ui/figure/Figure";
+import Form from "@/components/ui/form/Form";
+import Icon from "@/components/ui/icon/Icon";
+import Row from "@/components/ui/row/Row";
+import Spinner from "@/components/ui/spinner/Spinner";
+import Stack from "@/components/ui/stack/Stack";
+import { FormRow } from "@/components/ui/form-row/FormRow";
+import assets from "@/assets";
+import { SystemModelFormData, systemModelSchema } from "@/forms/validation";
+import FormFeedback from "@/forms/FormFeedback";
+import useRelayConnectionPagination from "@/hooks/useRelayConnectionPagination";
+import SelectFormField from "@/forms/SelectFormFIeld";
 
-type SystemModelChanges = {
+const CREATE_SYSTEM_MODEL_FRAGMENT = graphql`
+  fragment CreateSystemModel_OptionsFragment on RootQueryType
+  @refetchable(queryName: "CreateSystemModel_PaginationQuery")
+  @argumentDefinitions(filter: { type: "HardwareTypeFilterInput" }) {
+    hardwareTypes(first: $first, after: $after, filter: $filter)
+      @connection(key: "CreateSystemModel_hardwareTypes") {
+      edges {
+        node {
+          id
+          name
+        }
+      }
+    }
+    tenantInfo {
+      defaultLocale
+    }
+  }
+`;
+
+type HardwareTypeRecord = NonNullable<
+  NonNullable<CreateSystemModel_OptionsFragment$data["hardwareTypes"]>["edges"]
+>[number]["node"];
+
+type SystemModelOutputData = {
   name: string;
   handle: string;
-  description?: {
-    locale: string;
-    text: string;
-  };
+  localizedDescriptions?: {
+    languageTag: string;
+    value: string;
+  }[];
   hardwareTypeId: string;
   partNumbers: string[];
   pictureFile?: File;
-  pictureUrl?: string | null;
 };
-
-type PartNumber = { value: string };
-
-type FormData = {
-  name: string;
-  handle: string;
-  description: string;
-  hardwareTypeId: string;
-  partNumbers: PartNumber[];
-  pictureFile?: FileList | null;
-};
-
-const systemModelSchema = yup
-  .object({
-    name: yup.string().required(),
-    handle: systemModelHandleSchema.required(),
-    description: yup.string(),
-    hardwareTypeId: yup.string().required(),
-    partNumbers: yup
-      .array()
-      .required()
-      .min(1)
-      .of(
-        yup
-          .object({ value: yup.string().required() })
-          .required()
-          .test("unique", messages.unique.id, (partNumber, context) => {
-            const itemIndex = context.parent.indexOf(partNumber);
-            return !context.parent.find(
-              (pn: PartNumber, index: number) =>
-                pn.value === partNumber.value && index < itemIndex
-            );
-          })
-      ),
-  })
-  .required();
 
 const transformOutputData = (
   locale: string,
-  data: FormData
-): SystemModelChanges => {
-  let systemModel: SystemModelChanges = {
+  data: SystemModelFormData,
+): SystemModelOutputData => {
+  const systemModel: SystemModelOutputData = {
     name: data.name,
     handle: data.handle,
-    hardwareTypeId: data.hardwareTypeId,
+    hardwareTypeId: data.hardwareType.id,
     partNumbers: data.partNumbers.map((pn) => pn.value),
   };
 
-  if (data.pictureFile) {
+  if (data.pictureFile && data.pictureFile.length) {
     systemModel.pictureFile = data.pictureFile[0];
-  } else if (data.pictureFile === null) {
-    systemModel.pictureUrl = null;
   }
 
   if (data.description) {
-    systemModel.description = {
-      locale,
-      text: data.description,
-    };
+    systemModel.localizedDescriptions = [
+      {
+        languageTag: locale,
+        value: data.description,
+      },
+    ];
   }
 
   return systemModel;
 };
 
-const initialData: FormData = {
+const initialData: SystemModelFormData = {
   name: "",
   handle: "",
   description: "",
-  hardwareTypeId: "",
+  hardwareType: { id: "", name: "" },
   partNumbers: [{ value: "" }],
+  pictureFile: null,
 };
 
-type HardwareTypeOption = {
-  id: string;
-  name: string;
-};
+const noHardwareTypeOptionsMessage = (
+  intl: ReturnType<typeof useIntl>,
+  inputValue: string,
+) =>
+  inputValue
+    ? intl.formatMessage(
+        {
+          id: "forms.CreateSystemModel.noHardwareTypesFoundMatching",
+          defaultMessage: 'No hardware types found matching "{inputValue}"',
+        },
+        { inputValue },
+      )
+    : intl.formatMessage({
+        id: "forms.CreateSystemModel.noHardwareTypesAvailable",
+        defaultMessage: "No hardware types available",
+      });
 
-type Props = {
-  hardwareTypes: HardwareTypeOption[];
-  locale: string;
+type CreateSystemModelFormProps = {
+  optionsRef: CreateSystemModel_OptionsFragment$key;
   isLoading?: boolean;
-  onSubmit: (data: SystemModelChanges) => void;
+  onSubmit: (data: SystemModelOutputData) => void;
 };
 
 const CreateSystemModelForm = ({
-  hardwareTypes,
-  locale,
+  optionsRef,
   isLoading = false,
   onSubmit,
-}: Props) => {
+}: CreateSystemModelFormProps) => {
   const intl = useIntl();
+
+  const {
+    data: paginationData,
+    loadNext,
+    hasNext,
+    isLoadingNext,
+    refetch,
+  } = usePaginationFragment<
+    CreateSystemModel_PaginationQuery,
+    CreateSystemModel_OptionsFragment$key
+  >(CREATE_SYSTEM_MODEL_FRAGMENT, optionsRef);
+
+  const [searchText, setSearchText] = useState<string | null>(null);
+
+  const { onLoadMore } = useRelayConnectionPagination({
+    hasNext,
+    isLoadingNext,
+    loadNext,
+    refetch,
+    searchText,
+    buildFilter: (text) => {
+      if (text === "") {
+        return undefined;
+      }
+
+      return {
+        name: {
+          ilike: `%${text}%`,
+        },
+      };
+    },
+  });
+
+  const hardwareTypes = useMemo(() => {
+    return (
+      paginationData.hardwareTypes?.edges
+        ?.map((edge) => edge?.node)
+        .filter((node): node is HardwareTypeRecord => node != null) ?? []
+    );
+  }, [paginationData]);
+
+  const { defaultLocale: locale } = paginationData.tenantInfo;
+
   const {
     control,
     register,
@@ -161,11 +194,10 @@ const CreateSystemModelForm = ({
     setValue,
     handleSubmit,
     formState: { isDirty, errors },
-    watch,
-  } = useForm<FormData>({
+  } = useForm<SystemModelFormData>({
     mode: "onTouched",
     defaultValues: initialData,
-    resolver: yupResolver(systemModelSchema),
+    resolver: zodResolver(systemModelSchema),
   });
 
   const partNumbers = useFieldArray({
@@ -173,7 +205,7 @@ const CreateSystemModelForm = ({
     name: "partNumbers",
   });
 
-  const onFormSubmit = (data: FormData) =>
+  const onFormSubmit = (data: SystemModelFormData) =>
     onSubmit(transformOutputData(locale, data));
 
   const handleAddPartNumber = useCallback(() => {
@@ -188,10 +220,14 @@ const CreateSystemModelForm = ({
         partNumbers.update(index, { value: "" });
       }
     },
-    [partNumbers]
+    [partNumbers],
   );
 
-  const pictureFile = watch("pictureFile");
+  const pictureFile = useWatch({
+    control,
+    name: "pictureFile",
+  });
+
   const picture =
     pictureFile instanceof FileList && pictureFile.length > 0
       ? URL.createObjectURL(pictureFile[0]) // picture is the new file
@@ -210,7 +246,10 @@ const CreateSystemModelForm = ({
                     onClick={() => setValue("pictureFile", null)}
                   />
                 )}
-                <Figure alt={initialData.name} src={picture || undefined} />
+                <Figure
+                  alt={initialData.name}
+                  src={picture || assets.images.devices}
+                />
               </div>
               <Form.Group controlId="pictureFile">
                 <Form.Control
@@ -227,23 +266,19 @@ const CreateSystemModelForm = ({
                 id="system-model-form-name"
                 label={
                   <FormattedMessage
-                    id="components.CreateSystemModelForm.nameLabel"
+                    id="forms.CreateSystemModel.nameLabel"
                     defaultMessage="Name"
                   />
                 }
               >
                 <Form.Control {...register("name")} isInvalid={!!errors.name} />
-                <Form.Control.Feedback type="invalid">
-                  {errors.name?.message && (
-                    <FormattedMessage id={errors.name?.message} />
-                  )}
-                </Form.Control.Feedback>
+                <FormFeedback feedback={errors.name?.message} />
               </FormRow>
               <FormRow
                 id="system-model-form-handle"
                 label={
                   <FormattedMessage
-                    id="components.CreateSystemModelForm.handleLabel"
+                    id="forms.CreateSystemModel.handleLabel"
                     defaultMessage="Handle"
                   />
                 }
@@ -252,18 +287,14 @@ const CreateSystemModelForm = ({
                   {...register("handle")}
                   isInvalid={!!errors.handle}
                 />
-                <Form.Control.Feedback type="invalid">
-                  {errors.handle?.message && (
-                    <FormattedMessage id={errors.handle?.message} />
-                  )}
-                </Form.Control.Feedback>
+                <FormFeedback feedback={errors.handle?.message} />
               </FormRow>
               <FormRow
                 id="system-model-form-description"
                 label={
                   <>
                     <FormattedMessage
-                      id="components.CreateSystemModelForm.descriptionLabel"
+                      id="forms.CreateSystemModel.descriptionLabel"
                       defaultMessage="Description"
                     />
                     <span className="small text-muted"> ({locale})</span>
@@ -276,41 +307,38 @@ const CreateSystemModelForm = ({
                 id="system-model-form-hardware-type"
                 label={
                   <FormattedMessage
-                    id="components.CreateSystemModelForm.hardwareTypeLabel"
+                    id="forms.CreateSystemModel.hardwareTypeLabel"
                     defaultMessage="Hardware Type"
                   />
                 }
               >
-                <Form.Select
-                  {...register("hardwareTypeId")}
-                  isInvalid={!!errors.hardwareTypeId}
-                >
-                  <option value="" disabled>
-                    {intl.formatMessage({
-                      id: "components.CreateSystemModelForm.hardwareTypeOption",
-                      defaultMessage: "Select a Hardware Type",
-                    })}
-                  </option>
-                  {hardwareTypes.map((hardwareTypeOption) => (
-                    <option
-                      key={hardwareTypeOption.id}
-                      value={hardwareTypeOption.id}
-                    >
-                      {hardwareTypeOption.name}
-                    </option>
-                  ))}
-                </Form.Select>
-                <Form.Control.Feedback type="invalid">
-                  {errors.hardwareTypeId?.message && (
-                    <FormattedMessage id={errors.hardwareTypeId?.message} />
-                  )}
-                </Form.Control.Feedback>
+                <SelectFormField
+                  control={control}
+                  name="hardwareType"
+                  valueType="object"
+                  options={hardwareTypes.map((hardwareType) => ({
+                    value: hardwareType.id,
+                    label: hardwareType.name,
+                  }))}
+                  placeholder={intl.formatMessage({
+                    id: "forms.CreateSystemModel.hardwareTypeOption",
+                    defaultMessage: "Search or select a hardware type...",
+                  })}
+                  noOptionsMessage={({ inputValue }) =>
+                    noHardwareTypeOptionsMessage(intl, inputValue)
+                  }
+                  isLoading={isLoadingNext}
+                  onMenuScrollToBottom={onLoadMore}
+                  onInputChange={setSearchText}
+                  isClearable
+                />
+                <FormFeedback feedback={errors.hardwareType?.id?.message} />
               </FormRow>
               <FormRow
                 id="system-model-form-part-numbers"
                 label={
                   <FormattedMessage
-                    id="components.CreateSystemModelForm.partNumbersLabel"
+                    id="forms.CreateSystemModel.partNumbersLabel"
                     defaultMessage="Part Numbers"
                   />
                 }
@@ -323,13 +351,9 @@ const CreateSystemModelForm = ({
                           {...register(`partNumbers.${index}.value`)}
                           isInvalid={!!errors.partNumbers?.[index]}
                         />
-                        <Form.Control.Feedback type="invalid">
-                          {errors.partNumbers?.[index]?.value?.message && (
-                            <FormattedMessage
-                              id={errors.partNumbers?.[index]?.value?.message}
-                            />
-                          )}
-                        </Form.Control.Feedback>
+                        <FormFeedback
+                          feedback={errors.partNumbers?.[index]?.value?.message}
+                        />
                       </Stack>
                       <Button
                         className="mb-auto"
@@ -346,7 +370,7 @@ const CreateSystemModelForm = ({
                     onClick={handleAddPartNumber}
                   >
                     <FormattedMessage
-                      id="components.CreateSystemModelForm.addPartNumberButton"
+                      id="forms.CreateSystemModel.addPartNumberButton"
                       defaultMessage="Add part number"
                     />
                   </Button>
@@ -363,14 +387,14 @@ const CreateSystemModelForm = ({
               onClick={() => reset()}
             >
               <FormattedMessage
-                id="components.CreateSystemModelForm.resetButton"
+                id="forms.CreateSystemModel.resetButton"
                 defaultMessage="Reset"
               />
             </Button>
             <Button variant="primary" type="submit" disabled={isLoading}>
               {isLoading && <Spinner size="sm" className="me-2" />}
               <FormattedMessage
-                id="components.CreateSystemModelForm.submitButton"
+                id="forms.CreateSystemModel.submitButton"
                 defaultMessage="Create"
               />
             </Button>
@@ -381,6 +405,6 @@ const CreateSystemModelForm = ({
   );
 };
 
-export type { SystemModelChanges };
+export type { SystemModelOutputData };
 
 export default CreateSystemModelForm;

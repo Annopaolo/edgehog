@@ -1,7 +1,6 @@
-#
 # This file is part of Edgehog.
 #
-# Copyright 2022 SECO Mind Srl
+# Copyright 2022 - 2026 SECO Mind Srl
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
@@ -16,7 +15,6 @@
 # limitations under the License.
 #
 # SPDX-License-Identifier: Apache-2.0
-#
 
 defmodule Edgehog.PromEx do
   @moduledoc """
@@ -76,7 +74,7 @@ defmodule Edgehog.PromEx do
 
   alias PromEx.Plugins
 
-  @impl true
+  @impl PromEx
   def plugins do
     [
       # PromEx built in plugins
@@ -86,15 +84,17 @@ defmodule Edgehog.PromEx do
       Plugins.Ecto,
       # Plugins.Oban,
       # Plugins.PhoenixLiveView,
-      Plugins.Absinthe
+      Plugins.Absinthe,
       # Plugins.Broadway,
 
-      # Add your own PromEx metrics plugins
-      # Edgehog.Users.PromExPlugin
+      Edgehog.Campaigns.PromExPlugin,
+      Edgehog.Containers.PromExPlugin,
+      Edgehog.Files.PromExPlugin,
+      Edgehog.Devices.PromExPlugin
     ]
   end
 
-  @impl true
+  @impl PromEx
   def dashboard_assigns do
     [
       datasource_id: "prometheus",
@@ -102,7 +102,7 @@ defmodule Edgehog.PromEx do
     ]
   end
 
-  @impl true
+  @impl PromEx
   def dashboards do
     [
       # PromEx built in Grafana dashboards

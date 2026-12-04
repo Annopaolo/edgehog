@@ -1,0 +1,276 @@
+/*
+ * This file is part of Edgehog.
+ *
+ * Copyright 2026 SECO Mind Srl
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *    http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+import { zodResolver } from "@hookform/resolvers/zod";
+import { useMemo, useState } from "react";
+import { Controller, useForm, useWatch } from "react-hook-form";
+import { FormattedMessage, useIntl } from "react-intl";
+import { graphql, usePaginationFragment } from "react-relay";
+
+import type { ManualOtaFromCollectionForm_BaseImageCollectionsPagination_Query } from "@/api/__generated__/ManualOtaFromCollectionForm_BaseImageCollectionsPagination_Query.graphql";
+import type {
+  ManualOtaFromCollectionForm_baseImageCollections_Fragment$data,
+  ManualOtaFromCollectionForm_baseImageCollections_Fragment$key,
+} from "@/api/__generated__/ManualOtaFromCollectionForm_baseImageCollections_Fragment.graphql";
+
+import BaseImageSelect from "@/components/apps/releases/base-image-select/BaseImageSelect";
+import Button from "@/components/ui/button/Button";
+import Col from "@/components/ui/col/Col";
+import { FormRowWithMargin as FormRow } from "@/components/ui/form-row/FormRow";
+import Row from "@/components/ui/row/Row";
+import Spinner from "@/components/ui/spinner/Spinner";
+import FormFeedback from "@/forms/FormFeedback";
+import useRelayConnectionPagination from "@/hooks/useRelayConnectionPagination";
+import {
+  ManualOtaFromCollectionData,
+  manualOtaFromCollectionSchema,
+} from "@/forms/validation";
+import SelectFormField from "@/forms/SelectFormFIeld";
+
+const BASE_IMAGE_COLLECTIONS_FRAGMENT = graphql`
+  fragment ManualOtaFromCollectionForm_baseImageCollections_Fragment on RootQueryType
+  @refetchable(
+    queryName: "ManualOtaFromCollectionForm_BaseImageCollectionsPagination_Query"
+  )
+  @argumentDefinitions(filter: { type: "BaseImageCollectionFilterInput" }) {
+    baseImageCollections(first: $first, after: $after, filter: $filter)
+      @connection(key: "ManualOtaFromCollectionForm_baseImageCollections") {
+      edges {
+        node {
+          id
+          name
+        }
+      }
+    }
+  }
+`;
+
+type BaseImageCollectionRecord = NonNullable<
+  NonNullable<
+    ManualOtaFromCollectionForm_baseImageCollections_Fragment$data["baseImageCollections"]
+  >["edges"]
+>[number]["node"];
+
+const fromCollectionInitialData: ManualOtaFromCollectionData = {
+  baseImageCollection: { id: "", name: "" },
+  baseImage: { id: "", name: "", version: "", url: "" },
+};
+
+type ManualOtaFromCollectionFormProps = {
+  className?: string;
+  baseImageCollectionsData?: ManualOtaFromCollectionForm_baseImageCollections_Fragment$key;
+  isLoading: boolean;
+  onManualOTAImageSubmit: (input: {
+    imageFile?: File;
+    imageUrl?: string;
+  }) => void;
+};
+
+const ManualOtaFromCollectionForm = ({
+  baseImageCollectionsData,
+  className,
+  isLoading,
+  onManualOTAImageSubmit,
+}: ManualOtaFromCollectionFormProps) => {
+  const intl = useIntl();
+
+  const {
+    control,
+    formState: { errors },
+    handleSubmit,
+    register,
+    resetField,
+  } = useForm({
+    mode: "onTouched",
+    defaultValues: fromCollectionInitialData,
+    resolver: zodResolver(manualOtaFromCollectionSchema),
+  });
+
+  const selectedBaseImageCollection = useWatch({
+    control,
+    name: "baseImageCollection",
+  });
+
+  const {
+    data: baseImageCollPaginationData,
+    loadNext: loadNextBaseImageColls,
+    hasNext: hasNextBaseImageColl,
+    isLoadingNext: isLoadingNextBaseImageColl,
+    refetch: refetchBaseImageColls,
+  } = usePaginationFragment<
+    ManualOtaFromCollectionForm_BaseImageCollectionsPagination_Query,
+    ManualOtaFromCollectionForm_baseImageCollections_Fragment$key
+  >(BASE_IMAGE_COLLECTIONS_FRAGMENT, baseImageCollectionsData);
+
+  const [searchBaseImageCollText, setSearchBaseImageCollText] = useState<
+    string | null
+  >(null);
+
+  const { onLoadMore: onLoadMoreBaseImageCollOptions } =
+    useRelayConnectionPagination({
+      hasNext: hasNextBaseImageColl,
+      isLoadingNext: isLoadingNextBaseImageColl,
+      loadNext: loadNextBaseImageColls,
+      refetch: refetchBaseImageColls,
+      searchText: searchBaseImageCollText,
+      buildFilter: (text) => {
+        if (text === "") {
+          return undefined;
+        }
+
+        return {
+          name: {
+            ilike: `%${text}%`,
+          },
+        };
+      },
+    });
+
+  const baseImageCollections = useMemo(
+    () =>
+      baseImageCollPaginationData?.baseImageCollections?.edges?.map(
+        (edge) => edge?.node,
+      ) ?? [],
+    [baseImageCollPaginationData],
+  );
+
+  const noBaseImageCollOptionsMessage = (inputValue: string) =>
+    inputValue
+      ? intl.formatMessage(
+          {
+            id: "forms.ManualOtaFromCollectionForm.noBaseImageCollsFoundMatching",
+            defaultMessage:
+              'No base image collections found matching "{inputValue}"',
+          },
+          { inputValue },
+        )
+      : intl.formatMessage({
+          id: "forms.ManualOtaFromCollectionForm.noBaseImageCollsAvailable",
+          defaultMessage: "No base image collections available",
+        });
+
+  const { onChange: onBaseImageChange } = register("baseImage");
+
+  const onSubmit = handleSubmit((data) => {
+    onManualOTAImageSubmit({
+      imageUrl: data.baseImage.url,
+    });
+  });
+
+  return (
+    <form className={className} onSubmit={onSubmit}>
+      <FormRow
+        id="baseImageCollection"
+        label={
+          <FormattedMessage
+            id="forms.ManualOtaFromCollectionForm.baseImageFromCollectionLabel"
+            defaultMessage="Base Image Collection"
+          />
+        }
+      >
+        <SelectFormField
+          control={control}
+          name="baseImageCollection"
+          valueType="object"
+          options={baseImageCollections
+            .filter(
+              (collection): collection is NonNullable<typeof collection> =>
+                collection !== null,
+            )
+            .map((collection) => ({
+              value: collection.id,
+              label: collection.name,
+            }))}
+          placeholder={intl.formatMessage({
+            id: "forms.ManualOtaFromCollectionForm.baseImageCollectionOption",
+            defaultMessage: "Search or select a base image collection...",
+          })}
+          noOptionsMessage={({ inputValue }) =>
+            noBaseImageCollOptionsMessage(inputValue)
+          }
+          isLoading={isLoadingNextBaseImageColl}
+          onMenuScrollToBottom={onLoadMoreBaseImageCollOptions}
+          onInputChange={(text) => setSearchBaseImageCollText(text)}
+          onChange={() => resetField("baseImage")}
+        />
+        <FormFeedback feedback={errors.baseImageCollection?.message} />
+      </FormRow>
+
+      <FormRow
+        id="baseImage"
+        label={
+          <FormattedMessage
+            id="forms.ManualOtaFromCollectionForm.baseImageLabel"
+            defaultMessage="Base Image"
+          />
+        }
+      >
+        {selectedBaseImageCollection?.id ? (
+          <>
+            <Controller
+              name="baseImage"
+              control={control}
+              render={({
+                field: { value, onChange },
+                fieldState: { invalid },
+              }) => (
+                <BaseImageSelect
+                  selectedBaseImageCollection={selectedBaseImageCollection}
+                  controllerProps={{
+                    value: value,
+                    invalid: invalid,
+                    onChange: (e) => {
+                      onChange(e);
+                      onBaseImageChange(e);
+                    },
+                  }}
+                />
+              )}
+            />
+            <FormFeedback feedback={errors.baseImage?.id?.message} />
+          </>
+        ) : (
+          <div className="d-flex align-content-center fst-italic text-muted">
+            <FormattedMessage
+              id="forms.ManualOtaFromCollectionForm.selectBaseImageCollection"
+              defaultMessage="Select a base image collection before selecting an image..."
+            />
+          </div>
+        )}
+      </FormRow>
+
+      <Row>
+        <Col className="d-flex justify-content-end">
+          <Button variant="primary" type="submit" disabled={isLoading}>
+            {isLoading && <Spinner size="sm" className="me-2" />}
+            <FormattedMessage
+              id="forms.ManualOtaFromCollectionForm.update"
+              defaultMessage="Update"
+            />
+          </Button>
+        </Col>
+      </Row>
+    </form>
+  );
+};
+
+export type { BaseImageCollectionRecord };
+
+export default ManualOtaFromCollectionForm;

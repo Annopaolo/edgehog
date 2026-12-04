@@ -1,7 +1,7 @@
 #
 # This file is part of Edgehog.
 #
-# Copyright 2021-2023 SECO Mind Srl
+# Copyright 2021 - 2026 SECO Mind Srl
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
@@ -20,6 +20,24 @@
 
 import Config
 
+config :edgehog, Oban, testing: :manual
+config :ash, :disable_async?, true
+config :ash, :missed_notifications, :ignore
+config :ash, warn_on_transaction_hooks?: false
+
+# Tenant reconcilers are started at application boot, before test_helper.exs puts
+# the Ecto sandbox in :manual mode. With a non-zero timeout they run in :auto
+# mode and query the DB outside the test process, causing DBConnection.OwnershipError
+# noise. Setting the timeout to 0 puts them in :manual mode, where they never
+# reconcile on their own.
+config :edgehog, tenant_reconciler_timeout: 0
+
+# In test we don't send emails.
+config :edgehog, Edgehog.Mailer, adapter: Swoosh.Adapters.Test
+
+# Disable PromEx metrics collection during tests
+config :edgehog, Edgehog.PromEx, disabled: true
+
 # Configure your database
 #
 # The MIX_TEST_PARTITION environment variable can be used
@@ -31,62 +49,35 @@ config :edgehog, Edgehog.Repo,
   database: "edgehog_test#{System.get_env("MIX_TEST_PARTITION")}",
   hostname: "localhost",
   pool: Ecto.Adapters.SQL.Sandbox,
-  pool_size: 10
+  pool_size: 50
 
 # We don't run a server during test. If one is required,
 # you can enable the server option below.
 config :edgehog, EdgehogWeb.Endpoint,
   http: [ip: {127, 0, 0, 1}, port: 4002],
   secret_key_base: "cJMfZ0TGL4Dy0e4kzSn5SrODWbgzWJ7E0rfWMKWvrtdiUjuYDrOQstMY/36V2ccd",
+  pubsub_server: Edgehog.PubSub,
   server: false
-
-# In test we don't send emails.
-config :edgehog, Edgehog.Mailer, adapter: Swoosh.Adapters.Test
-
-# Print only warnings and errors during test
-config :logger, level: :warn
-
-# Initialize plugs at runtime for faster test compilation
-config :phoenix, :plug_init_mode, :runtime
-
-config :tesla, adapter: Tesla.Mock
-
-# Astarte mocks for tests
-config :edgehog, :astarte_device_status_module, Edgehog.Astarte.Device.DeviceStatusMock
-config :edgehog, :astarte_storage_usage_module, Edgehog.Astarte.Device.StorageUsageMock
-config :edgehog, :astarte_wifi_scan_result_module, Edgehog.Astarte.Device.WiFiScanResultMock
-config :edgehog, :astarte_system_status_module, Edgehog.Astarte.Device.SystemStatusMock
-config :edgehog, :astarte_battery_status_module, Edgehog.Astarte.Device.BatteryStatusMock
-config :edgehog, :astarte_base_image_module, Edgehog.Astarte.Device.BaseImageMock
-config :edgehog, :astarte_os_info_module, Edgehog.Astarte.Device.OSInfoMock
-config :edgehog, :astarte_ota_request_module, Edgehog.Astarte.Device.OTARequestMock
-config :edgehog, :astarte_runtime_info_module, Edgehog.Astarte.Device.RuntimeInfoMock
-config :edgehog, :astarte_led_behavior_module, Edgehog.Astarte.Device.LedBehaviorMock
-config :edgehog, :astarte_geolocation_module, Edgehog.Astarte.Device.GeolocationMock
-config :edgehog, :astarte_network_interface_module, Edgehog.Astarte.Device.NetworkInterfaceMock
-
-config :edgehog,
-       :astarte_cellular_connection_module,
-       Edgehog.Astarte.Device.CellularConnectionMock
-
-# Storage mocks for tests
-config :edgehog, :assets_system_model_picture_module, Edgehog.Assets.SystemModelPictureMock
-config :edgehog, :base_images_storage_module, Edgehog.BaseImages.StorageMock
-config :edgehog, :os_management_ephemeral_image_module, Edgehog.OSManagement.EphemeralImageMock
 
 # Enable s3 storage since we're using mocks for it
 config :edgehog, enable_s3_storage?: true
 
 # Geolocation mocks for tests
-config :edgehog,
-  preferred_geolocation_providers: [Edgehog.Geolocation.GeolocationProviderMock],
-  preferred_geocoding_providers: [Edgehog.Geolocation.GeocodingProviderMock]
-
+config :edgehog, google_geocoding_api_key: "test_api_key"
+config :edgehog, google_geolocation_api_key: "test_api_key"
 config :edgehog, ipbase_api_key: "test_api_key"
 
-config :edgehog, google_geolocation_api_key: "test_api_key"
-
-config :edgehog, google_geocoding_api_key: "test_api_key"
+config :edgehog,
+  preferred_geolocation_providers: [Edgehog.Geolocation.Providers.TestGeolocation],
+  preferred_geocoding_providers: [Edgehog.Geolocation.Providers.TestGeocoding]
 
 config :goth,
   disabled: true
+
+# Print only warnings and errors during test
+config :logger, level: :warning
+
+# Initialize plugs at runtime for faster test compilation
+config :phoenix, :plug_init_mode, :runtime
+
+config :tesla, adapter: Tesla.Mock

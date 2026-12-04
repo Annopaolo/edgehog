@@ -1,7 +1,6 @@
-#
 # This file is part of Edgehog.
 #
-# Copyright 2022 SECO Mind Srl
+# Copyright 2022 - 2026 SECO Mind Srl
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
@@ -16,24 +15,71 @@
 # limitations under the License.
 #
 # SPDX-License-Identifier: Apache-2.0
-#
 
 defmodule Edgehog.Labeling.Tag do
-  use Ecto.Schema
-  import Ecto.Changeset
+  @moduledoc false
+  use Edgehog.MultitenantResource,
+    domain: Edgehog.Labeling,
+    extensions: [
+      AshGraphql.Resource
+    ]
 
-  schema "tags" do
-    field :tenant_id, :integer, autogenerate: {Edgehog.Repo, :get_tenant_id, []}
-    field :name, :string
-
-    timestamps()
+  resource do
+    description """
+    A Tag that can be applied to a resource.
+    """
   end
 
-  @doc false
-  def changeset(tag, attrs) do
-    tag
-    |> cast(attrs, [:name])
-    |> validate_required([:name])
-    |> unique_constraint([:name, :tenant_id])
+  graphql do
+    type :tag
+  end
+
+  actions do
+    defaults [:read, :destroy]
+
+    create :create do
+      primary? true
+      upsert? true
+      upsert_identity :name
+      accept [:name]
+      change {Edgehog.Changes.NormalizeTagName, attribute: :name}
+    end
+
+    read :read_assigned_to_devices do
+      description "Returns Tags currently assigned to some device."
+      prepare build(filter: expr(exists device_tags, true))
+
+      pagination do
+        required? false
+        offset? true
+        keyset? true
+        countable true
+      end
+    end
+  end
+
+  attributes do
+    integer_primary_key :id
+
+    attribute :name, :string do
+      public? true
+      allow_nil? false
+    end
+
+    create_timestamp :inserted_at
+    update_timestamp :updated_at
+  end
+
+  relationships do
+    has_many :device_tags, Edgehog.Labeling.DeviceTag
+  end
+
+  identities do
+    identity :name, [:name]
+  end
+
+  postgres do
+    table "tags"
+    repo Edgehog.Repo
   end
 end

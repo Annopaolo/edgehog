@@ -19,6 +19,12 @@
 #
 
 defmodule Edgehog.Astarte.Device.SystemStatus do
+  @moduledoc false
+  @behaviour Edgehog.Astarte.Device.SystemStatus.Behaviour
+
+  alias Astarte.Client.AppEngine
+  alias Edgehog.Astarte.Device.SystemStatus
+
   @enforce_keys [:timestamp]
   defstruct [
     :boot_id,
@@ -36,20 +42,15 @@ defmodule Edgehog.Astarte.Device.SystemStatus do
           timestamp: DateTime.t()
         }
 
-  @behaviour Edgehog.Astarte.Device.SystemStatus.Behaviour
-
-  alias Astarte.Client.AppEngine
-  alias Edgehog.Astarte.Device.SystemStatus
-
   @interface "io.edgehog.devicemanager.SystemStatus"
 
   def get(%AppEngine{} = client, device_id) do
     # TODO: right now we request the whole interface at once and longinteger
     # values are returned as strings by Astarte, since the interface is of
-    # type Object Aggregrate.
+    # type Object Aggregate.
     # For details, see https://github.com/astarte-platform/astarte/issues/630
     with {:ok, %{"data" => data}} <-
-           AppEngine.Devices.get_datastream_data(client, device_id, @interface, limit: 1) do
+           AppEngine.Devices.get_datastream_data(client, device_id, @interface, query: [limit: 1]) do
       case Map.fetch(data, "systemStatus") do
         {:ok, [status]} ->
           {:ok,

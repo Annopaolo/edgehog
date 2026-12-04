@@ -1,227 +1,143 @@
-/*
-  This file is part of Edgehog.
+// This file is part of Edgehog.
+//
+// Copyright 2021-2026 SECO Mind Srl
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//    http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+//
+// SPDX-License-Identifier: Apache-2.0
 
-  Copyright 2021-2023 SECO Mind Srl
-
-  Licensed under the Apache License, Version 2.0 (the "License");
-  you may not use this file except in compliance with the License.
-  You may obtain a copy of the License at
-
-    http://www.apache.org/licenses/LICENSE-2.0
-
-  Unless required by applicable law or agreed to in writing, software
-  distributed under the License is distributed on an "AS IS" BASIS,
-  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-  See the License for the specific language governing permissions and
-  limitations under the License.
-
-  SPDX-License-Identifier: Apache-2.0
-*/
-
-import { Suspense, useCallback, useEffect, useMemo, useState } from "react";
+import { Suspense, useCallback, useEffect, useState } from "react";
 import { useParams } from "react-router-dom";
 import { ErrorBoundary } from "react-error-boundary";
-import graphql from "babel-plugin-relay/macro";
 import {
+  ConnectionHandler,
+  graphql,
   useMutation,
   usePreloadedQuery,
   useQueryLoader,
-  PreloadedQuery,
 } from "react-relay/hooks";
+import type { PreloadedQuery } from "react-relay/hooks";
 import { FormattedMessage } from "react-intl";
-import _ from "lodash";
+import { Card } from "react-bootstrap";
 
-import type { SystemModel_getSystemModel_Query } from "api/__generated__/SystemModel_getSystemModel_Query.graphql";
-import type { SystemModel_updateSystemModel_Mutation } from "api/__generated__/SystemModel_updateSystemModel_Mutation.graphql";
-import type { SystemModel_deleteSystemModel_Mutation } from "api/__generated__/SystemModel_deleteSystemModel_Mutation.graphql";
-import type { SystemModel_getDefaultTenantLocale_Query } from "api/__generated__/SystemModel_getDefaultTenantLocale_Query.graphql";
-import { Link, Route, useNavigate } from "Navigation";
-import Alert from "components/Alert";
-import Center from "components/Center";
-import DeleteModal from "components/DeleteModal";
-import Page from "components/Page";
-import Result from "components/Result";
-import Spinner from "components/Spinner";
-import UpdateSystemModelForm from "forms/UpdateSystemModel";
 import type {
-  SystemModelChanges,
-  SystemModelData,
-} from "forms/UpdateSystemModel";
+  SystemModel_getSystemModel_Query,
+  SystemModel_getSystemModel_Query$data,
+} from "@/api/__generated__/SystemModel_getSystemModel_Query.graphql";
+import type { SystemModel_updateSystemModel_Mutation } from "@/api/__generated__/SystemModel_updateSystemModel_Mutation.graphql";
+import type { SystemModel_deleteSystemModel_Mutation } from "@/api/__generated__/SystemModel_deleteSystemModel_Mutation.graphql";
+import { Link, Route, useNavigate } from "@/Navigation";
+import Alert from "@/components/ui/alert/Alert";
+import Center from "@/components/ui/center/Center";
+import DeleteModal from "@/components/ui/delete-modal/DeleteModal";
+import Page from "@/components/ui/page/Page";
+import Result from "@/components/ui/result/Result";
+import Spinner from "@/components/ui/spinner/Spinner";
+import UpdateSystemModelForm from "@/forms/UpdateSystemModel";
+import type { SystemModelOutputData } from "@/forms/UpdateSystemModel";
 
 const GET_SYSTEM_MODEL_QUERY = graphql`
-  query SystemModel_getSystemModel_Query($id: ID!) {
-    systemModel(id: $id) {
+  query SystemModel_getSystemModel_Query($systemModelId: ID!) {
+    systemModel(id: $systemModelId) {
       id
       name
       handle
-      description
-      hardwareType {
-        id
-        name
-      }
-      partNumbers
-      pictureUrl
+      ...UpdateSystemModel_SystemModelFragment
     }
-  }
-`;
-
-const GET_DEFAULT_TENANT_LOCALE_QUERY = graphql`
-  query SystemModel_getDefaultTenantLocale_Query {
-    tenantInfo {
-      defaultLocale
-    }
+    ...UpdateSystemModel_OptionsFragment
   }
 `;
 
 const UPDATE_SYSTEM_MODEL_MUTATION = graphql`
   mutation SystemModel_updateSystemModel_Mutation(
+    $systemModelId: ID!
     $input: UpdateSystemModelInput!
   ) {
-    updateSystemModel(input: $input) {
-      systemModel {
+    updateSystemModel(id: $systemModelId, input: $input) {
+      result {
         id
         name
         handle
-        description
-        hardwareType {
-          id
-          name
-        }
-        partNumbers
-        pictureUrl
+        ...UpdateSystemModel_SystemModelFragment
       }
     }
   }
 `;
 
 const DELETE_SYSTEM_MODEL_MUTATION = graphql`
-  mutation SystemModel_deleteSystemModel_Mutation(
-    $input: DeleteSystemModelInput!
-  ) {
-    deleteSystemModel(input: $input) {
-      systemModel {
+  mutation SystemModel_deleteSystemModel_Mutation($systemModelId: ID!) {
+    deleteSystemModel(id: $systemModelId) {
+      result {
         id
       }
     }
   }
 `;
 
-const systemModelDiff = (a1: SystemModelData, a2: SystemModelChanges) => {
-  let diff: Partial<SystemModelChanges> = {};
-  if (a1.name !== a2.name) {
-    diff.name = a2.name;
-  }
-  if (a1.handle !== a2.handle) {
-    diff.handle = a2.handle;
-  }
-  if (!_.isEqual(a1.partNumbers, a2.partNumbers)) {
-    diff.partNumbers = a2.partNumbers;
-  }
-  // TODO: update when backend implement support for updates with empty text value
-  if (a1.description !== null || a2.description.text !== "") {
-    diff.description = a2.description;
-  }
-  if ("pictureFile" in a2 && a2.pictureFile) {
-    diff.pictureFile = a2.pictureFile;
-  } else if (!_.isEqual(a1.pictureUrl, a2.pictureUrl)) {
-    diff.pictureUrl = a2.pictureUrl;
-  }
-  return diff;
+type SystemModelContentProps = {
+  systemModel: NonNullable<
+    SystemModel_getSystemModel_Query$data["systemModel"]
+  >;
+  queryRef: SystemModel_getSystemModel_Query$data;
 };
 
-interface SystemModelContentProps {
-  getSystemModelQuery: PreloadedQuery<SystemModel_getSystemModel_Query>;
-  getDefaultTenantLocaleQuery: PreloadedQuery<SystemModel_getDefaultTenantLocale_Query>;
-}
-
 const SystemModelContent = ({
-  getSystemModelQuery,
-  getDefaultTenantLocaleQuery,
+  queryRef,
+  systemModel,
 }: SystemModelContentProps) => {
   const navigate = useNavigate();
   const [errorFeedback, setErrorFeedback] = useState<React.ReactNode>(null);
 
-  const systemModelData = usePreloadedQuery(
-    GET_SYSTEM_MODEL_QUERY,
-    getSystemModelQuery
-  );
-  const defaultLocaleData = usePreloadedQuery(
-    GET_DEFAULT_TENANT_LOCALE_QUERY,
-    getDefaultTenantLocaleQuery
-  );
+  const systemModelId = systemModel.id;
 
   const [updateSystemModel, isUpdatingSystemModel] =
     useMutation<SystemModel_updateSystemModel_Mutation>(
-      UPDATE_SYSTEM_MODEL_MUTATION
+      UPDATE_SYSTEM_MODEL_MUTATION,
     );
 
-  // TODO: handle readonly type without mapping to mutable type
-  const systemModel = useMemo(() => {
-    const systemModel = systemModelData.systemModel;
-    if (!systemModel) {
-      return null;
-    }
-    return {
-      ...systemModel,
-      hardwareType: { ...systemModel.hardwareType },
-      partNumbers: [...systemModel.partNumbers],
-    };
-  }, [systemModelData.systemModel]);
-
-  const locale = useMemo(
-    () => defaultLocaleData.tenantInfo.defaultLocale,
-    [defaultLocaleData]
-  );
-
   const handleUpdateSystemModel = useCallback(
-    (systemModelChanges: SystemModelChanges) => {
-      if (!systemModel) {
-        return null;
-      }
-      const input = {
-        systemModelId: systemModel.id,
-        ...systemModelDiff(systemModel, systemModelChanges),
-      };
+    (systemModelChanges: SystemModelOutputData) => {
       updateSystemModel({
-        variables: { input },
-        onCompleted(data, errors) {
+        variables: { systemModelId, input: systemModelChanges },
+        onCompleted(_data, errors) {
           if (errors) {
             const errorFeedback = errors
-              .map((error) => error.message)
+              .map(({ fields, message }) =>
+                fields.length ? `${fields.join(" ")} ${message}` : message,
+              )
               .join(". \n");
             return setErrorFeedback(errorFeedback);
           }
+          setErrorFeedback(null);
         },
-        onError(error) {
+        onError() {
           setErrorFeedback(
             <FormattedMessage
-              id="pages.SystemModelUpdate.creationErrorFeedback"
+              id="pages.SystemModel.creationErrorFeedback"
               defaultMessage="Could not update the system model, please try again."
-            />
+            />,
           );
         },
-        optimisticResponse: {
-          updateSystemModel: {
-            systemModel: {
-              ...systemModel,
-              ..._.pick(input, ["name", "handle", "partNumbers"]),
-              description: input.description?.text ?? systemModel.description,
-              pictureUrl:
-                input.pictureFile instanceof File
-                  ? URL.createObjectURL(input.pictureFile)
-                  : _.isString(input.pictureUrl) || _.isNull(input.pictureUrl)
-                  ? input.pictureUrl
-                  : systemModel.pictureUrl,
-            },
-          },
-        },
-        updater(store) {
-          if (!input.partNumbers) {
+        updater(store, data) {
+          if (
+            !data?.updateSystemModel?.result ||
+            !systemModelChanges.partNumbers
+          ) {
             return;
           }
           const systemModelId = store
             .getRootField("updateSystemModel")
-            .getLinkedRecord("systemModel")
+            .getLinkedRecord("result")
             .getDataID();
 
           store
@@ -236,7 +152,7 @@ const SystemModelContent = ({
         },
       });
     },
-    [updateSystemModel, systemModel]
+    [updateSystemModel, systemModelId],
   );
 
   const [showDeleteModal, setShowDeleteModal] = useState(false);
@@ -246,51 +162,48 @@ const SystemModelContent = ({
 
   const [deleteSystemModel, isDeletingSystemModel] =
     useMutation<SystemModel_deleteSystemModel_Mutation>(
-      DELETE_SYSTEM_MODEL_MUTATION
+      DELETE_SYSTEM_MODEL_MUTATION,
     );
 
   const handleDeleteSystemModel = useCallback(() => {
-    if (!systemModel) {
-      return null;
-    }
-    const input = {
-      systemModelId: systemModel.id,
-    };
     deleteSystemModel({
-      variables: { input },
-      onCompleted(data, errors) {
-        if (errors) {
-          const errorFeedback = errors
-            .map((error) => error.message)
-            .join(". \n");
-          setErrorFeedback(errorFeedback);
-          return setShowDeleteModal(false);
+      variables: { systemModelId },
+      onCompleted(_data, errors) {
+        if (!errors || errors.length === 0 || errors[0].code === "not_found") {
+          return navigate({ route: Route.systemModels });
         }
-        navigate({ route: Route.systemModels });
+
+        const errorFeedback = errors
+          .map(({ fields, message }) =>
+            fields.length ? `${fields.join(" ")} ${message}` : message,
+          )
+          .join(". \n");
+        setErrorFeedback(errorFeedback);
+        setShowDeleteModal(false);
       },
-      onError(error) {
+      onError() {
         setErrorFeedback(
           <FormattedMessage
             id="pages.SystemModel.deletionErrorFeedback"
             defaultMessage="Could not delete the system model, please try again."
-          />
+          />,
         );
       },
-      updater(store) {
-        const systemModel = store
-          .getRootField("deleteSystemModel")
-          .getLinkedRecord("systemModel");
-        const systemModelId = systemModel.getDataID();
+      updater(store, data) {
+        const systemModelId = data?.deleteSystemModel?.result?.id;
+        if (!systemModelId) {
+          return;
+        }
+
         const root = store.getRoot();
 
-        const systemModels = root.getLinkedRecords("systemModels");
-        if (systemModels) {
-          root.setLinkedRecords(
-            systemModels.filter(
-              (systemModel) => systemModel.getDataID() !== systemModelId
-            ),
-            "systemModels"
-          );
+        const connection = ConnectionHandler.getConnection(
+          root,
+          "SystemModelsTable_systemModels",
+        );
+
+        if (connection) {
+          ConnectionHandler.deleteNode(connection, systemModelId);
         }
 
         root.getLinkedRecords("devices")?.forEach((device) => {
@@ -303,27 +216,7 @@ const SystemModelContent = ({
         store.delete(systemModelId);
       },
     });
-  }, [deleteSystemModel, systemModel, navigate]);
-
-  if (!systemModel) {
-    return (
-      <Result.NotFound
-        title={
-          <FormattedMessage
-            id="pages.SystemModel.systemModelNotFound.title"
-            defaultMessage="System model not found."
-          />
-        }
-      >
-        <Link route={Route.systemModels}>
-          <FormattedMessage
-            id="pages.SystemModel.systemModelNotFound.message"
-            defaultMessage="Return to the system model list."
-          />
-        </Link>
-      </Result.NotFound>
-    );
-  }
+  }, [deleteSystemModel, systemModelId, navigate]);
 
   return (
     <Page>
@@ -337,13 +230,15 @@ const SystemModelContent = ({
         >
           {errorFeedback}
         </Alert>
-        <UpdateSystemModelForm
-          initialData={systemModel}
-          locale={locale}
-          onSubmit={handleUpdateSystemModel}
-          onDelete={handleShowDeleteModal}
-          isLoading={isUpdatingSystemModel}
-        />
+        <Card className="gap-2 border-0 shadow-sm flex-grow-1 p-4 ptb-2">
+          <UpdateSystemModelForm
+            systemModelRef={systemModel}
+            optionsRef={queryRef}
+            onSubmit={handleUpdateSystemModel}
+            onDelete={handleShowDeleteModal}
+            isLoading={isUpdatingSystemModel}
+          />
+        </Card>
         {showDeleteModal && (
           <DeleteModal
             confirmText={systemModel.handle}
@@ -376,20 +271,58 @@ const SystemModelContent = ({
   );
 };
 
+type SystemModelWrapperProps = {
+  getSystemModelQuery: PreloadedQuery<SystemModel_getSystemModel_Query>;
+};
+
+const SystemModelWrapper = ({
+  getSystemModelQuery,
+}: SystemModelWrapperProps) => {
+  const queryData = usePreloadedQuery<SystemModel_getSystemModel_Query>(
+    GET_SYSTEM_MODEL_QUERY,
+    getSystemModelQuery,
+  );
+
+  if (!queryData.systemModel) {
+    return (
+      <Result.NotFound
+        title={
+          <FormattedMessage
+            id="pages.SystemModel.systemModelNotFound.title"
+            defaultMessage="System model not found."
+          />
+        }
+      >
+        <Link route={Route.systemModels}>
+          <FormattedMessage
+            id="pages.SystemModel.systemModelNotFound.message"
+            defaultMessage="Return to the system model list."
+          />
+        </Link>
+      </Result.NotFound>
+    );
+  }
+
+  return (
+    <SystemModelContent
+      systemModel={queryData.systemModel}
+      queryRef={queryData}
+    />
+  );
+};
+
 const SystemModelPage = () => {
   const { systemModelId = "" } = useParams();
 
   const [getSystemModelQuery, getSystemModel] =
     useQueryLoader<SystemModel_getSystemModel_Query>(GET_SYSTEM_MODEL_QUERY);
-  const [getDefaultTenantLocaleQuery, getDefaultTenantLocale] =
-    useQueryLoader<SystemModel_getDefaultTenantLocale_Query>(
-      GET_DEFAULT_TENANT_LOCALE_QUERY
-    );
 
-  useEffect(() => getDefaultTenantLocale({}), [getDefaultTenantLocale]);
-  useEffect(() => {
-    getSystemModel({ id: systemModelId });
-  }, [getSystemModel, systemModelId]);
+  const fetchSystemModel = useCallback(
+    () => getSystemModel({ systemModelId }, { fetchPolicy: "network-only" }),
+    [getSystemModel, systemModelId],
+  );
+
+  useEffect(fetchSystemModel, [fetchSystemModel]);
 
   return (
     <Suspense
@@ -405,15 +338,10 @@ const SystemModelPage = () => {
             <Page.LoadingError onRetry={props.resetErrorBoundary} />
           </Center>
         )}
-        onReset={() => {
-          getSystemModel({ id: systemModelId });
-        }}
+        onReset={fetchSystemModel}
       >
-        {getSystemModelQuery && getDefaultTenantLocaleQuery && (
-          <SystemModelContent
-            getSystemModelQuery={getSystemModelQuery}
-            getDefaultTenantLocaleQuery={getDefaultTenantLocaleQuery}
-          />
+        {getSystemModelQuery && (
+          <SystemModelWrapper getSystemModelQuery={getSystemModelQuery} />
         )}
       </ErrorBoundary>
     </Suspense>

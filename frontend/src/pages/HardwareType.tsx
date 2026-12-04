@@ -1,82 +1,82 @@
-/*
-  This file is part of Edgehog.
+// This file is part of Edgehog.
+//
+// Copyright 2021-2026 SECO Mind Srl
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//    http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+//
+// SPDX-License-Identifier: Apache-2.0
 
-  Copyright 2021,2022 SECO Mind Srl
-
-  Licensed under the Apache License, Version 2.0 (the "License");
-  you may not use this file except in compliance with the License.
-  You may obtain a copy of the License at
-
-    http://www.apache.org/licenses/LICENSE-2.0
-
-  Unless required by applicable law or agreed to in writing, software
-  distributed under the License is distributed on an "AS IS" BASIS,
-  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-  See the License for the specific language governing permissions and
-  limitations under the License.
-
-  SPDX-License-Identifier: Apache-2.0
-*/
-
-import { Suspense, useCallback, useEffect, useMemo, useState } from "react";
+import { Suspense, useCallback, useEffect, useState } from "react";
 import { useParams } from "react-router-dom";
 import { ErrorBoundary } from "react-error-boundary";
-import graphql from "babel-plugin-relay/macro";
 import {
+  ConnectionHandler,
+  graphql,
   useMutation,
   usePreloadedQuery,
   useQueryLoader,
-  PreloadedQuery,
 } from "react-relay/hooks";
+import type { PreloadedQuery } from "react-relay/hooks";
 import { FormattedMessage } from "react-intl";
-import _ from "lodash";
+import { Card } from "react-bootstrap";
 
-import type { HardwareType_getHardwareType_Query } from "api/__generated__/HardwareType_getHardwareType_Query.graphql";
-import type { HardwareType_updateHardwareType_Mutation } from "api/__generated__/HardwareType_updateHardwareType_Mutation.graphql";
-import type { HardwareType_deleteHardwareType_Mutation } from "api/__generated__/HardwareType_deleteHardwareType_Mutation.graphql";
-import { Link, Route, useNavigate } from "Navigation";
-import Alert from "components/Alert";
-import Center from "components/Center";
-import DeleteModal from "components/DeleteModal";
-import Page from "components/Page";
-import Result from "components/Result";
-import Spinner from "components/Spinner";
-import UpdateHardwareTypeForm, {
-  HardwareTypeData,
-} from "forms/UpdateHardwareType";
+import type {
+  HardwareType_getHardwareType_Query,
+  HardwareType_getHardwareType_Query$data,
+} from "@/api/__generated__/HardwareType_getHardwareType_Query.graphql";
+import type { HardwareType_updateHardwareType_Mutation } from "@/api/__generated__/HardwareType_updateHardwareType_Mutation.graphql";
+import type { HardwareType_deleteHardwareType_Mutation } from "@/api/__generated__/HardwareType_deleteHardwareType_Mutation.graphql";
+import { Link, Route, useNavigate } from "@/Navigation";
+import Alert from "@/components/ui/alert/Alert";
+import Center from "@/components/ui/center/Center";
+import DeleteModal from "@/components/ui/delete-modal/DeleteModal";
+import Page from "@/components/ui/page/Page";
+import Result from "@/components/ui/result/Result";
+import Spinner from "@/components/ui/spinner/Spinner";
+import UpdateHardwareTypeForm from "@/forms/UpdateHardwareType";
+import type { HardwareTypeOutputData } from "@/forms/CreateHardwareType";
 
 const GET_HARDWARE_TYPE_QUERY = graphql`
-  query HardwareType_getHardwareType_Query($id: ID!) {
-    hardwareType(id: $id) {
+  query HardwareType_getHardwareType_Query($hardwareTypeId: ID!) {
+    hardwareType(id: $hardwareTypeId) {
       id
       name
       handle
-      partNumbers
+      ...UpdateHardwareType_HardwareTypeFragment
     }
   }
 `;
 
 const UPDATE_HARDWARE_TYPE_MUTATION = graphql`
   mutation HardwareType_updateHardwareType_Mutation(
+    $hardwareTypeId: ID!
     $input: UpdateHardwareTypeInput!
   ) {
-    updateHardwareType(input: $input) {
-      hardwareType {
+    updateHardwareType(id: $hardwareTypeId, input: $input) {
+      result {
         id
         name
         handle
-        partNumbers
+        ...UpdateHardwareType_HardwareTypeFragment
       }
     }
   }
 `;
 
 const DELETE_HARDWARE_TYPE_MUTATION = graphql`
-  mutation HardwareType_deleteHardwareType_Mutation(
-    $input: DeleteHardwareTypeInput!
-  ) {
-    deleteHardwareType(input: $input) {
-      hardwareType {
+  mutation HardwareType_deleteHardwareType_Mutation($hardwareTypeId: ID!) {
+    deleteHardwareType(id: $hardwareTypeId) {
+      result {
         id
       }
     }
@@ -84,21 +84,17 @@ const DELETE_HARDWARE_TYPE_MUTATION = graphql`
 `;
 
 interface HardwareTypeContentProps {
-  getHardwareTypeQuery: PreloadedQuery<HardwareType_getHardwareType_Query>;
+  hardwareType: NonNullable<
+    HardwareType_getHardwareType_Query$data["hardwareType"]
+  >;
 }
 
-const HardwareTypeContent = ({
-  getHardwareTypeQuery,
-}: HardwareTypeContentProps) => {
-  const { hardwareTypeId = "" } = useParams();
+const HardwareTypeContent = ({ hardwareType }: HardwareTypeContentProps) => {
   const navigate = useNavigate();
   const [showDeleteModal, setShowDeleteModal] = useState(false);
   const [errorFeedback, setErrorFeedback] = useState<React.ReactNode>(null);
 
-  const hardwareTypeData = usePreloadedQuery(
-    GET_HARDWARE_TYPE_QUERY,
-    getHardwareTypeQuery
-  );
+  const hardwareTypeId = hardwareType.id;
 
   const handleShowDeleteModal = useCallback(() => {
     setShowDeleteModal(true);
@@ -106,116 +102,88 @@ const HardwareTypeContent = ({
 
   const [deleteHardwareType, isDeletingHardwareType] =
     useMutation<HardwareType_deleteHardwareType_Mutation>(
-      DELETE_HARDWARE_TYPE_MUTATION
+      DELETE_HARDWARE_TYPE_MUTATION,
     );
 
   const handleDeleteHardwareType = useCallback(() => {
-    const input = {
-      hardwareTypeId,
-    };
     deleteHardwareType({
-      variables: { input },
-      onCompleted(data, errors) {
-        if (errors) {
-          const errorFeedback = errors
-            .map((error) => error.message)
-            .join(". \n");
-          setErrorFeedback(errorFeedback);
-          return setShowDeleteModal(false);
+      variables: { hardwareTypeId },
+      onCompleted(_data, errors) {
+        if (!errors || errors.length === 0 || errors[0].code === "not_found") {
+          return navigate({ route: Route.hardwareTypes });
         }
-        navigate({ route: Route.hardwareTypes });
+
+        const errorFeedback = errors
+          .map(({ fields, message }) =>
+            fields.length ? `${fields.join(" ")} ${message}` : message,
+          )
+          .join(". \n");
+        setErrorFeedback(errorFeedback);
+        setShowDeleteModal(false);
       },
-      onError(error) {
+      onError() {
         setErrorFeedback(
           <FormattedMessage
-            id="pages.HardwareTypeUpdate.deletionErrorFeedback"
+            id="pages.HardwareType.deletionErrorFeedback"
             defaultMessage="Could not delete the hardware type, please try again."
-          />
+          />,
         );
         setShowDeleteModal(false);
       },
       updater(store, data) {
-        const hardwareTypeId = data.deleteHardwareType?.hardwareType.id;
-        if (hardwareTypeId) {
-          const root = store.getRoot();
-          const hardwareTypes = root.getLinkedRecords("hardwareTypes");
-          if (hardwareTypes) {
-            root.setLinkedRecords(
-              hardwareTypes.filter(
-                (hardwareType) => hardwareType.getDataID() !== hardwareTypeId
-              ),
-              "hardwareTypes"
-            );
-          }
-          store.delete(hardwareTypeId);
+        const hardwareTypeId = data?.deleteHardwareType?.result?.id;
+        if (!hardwareTypeId) {
+          return;
         }
+
+        const root = store.getRoot();
+
+        const connection = ConnectionHandler.getConnection(
+          root,
+          "HardwareTypesTable_hardwareTypes",
+        );
+
+        if (connection) {
+          ConnectionHandler.deleteNode(connection, hardwareTypeId);
+        }
+
+        store.delete(hardwareTypeId);
       },
     });
   }, [deleteHardwareType, hardwareTypeId, navigate]);
 
   const [updateHardwareType, isUpdatingHardwareType] =
     useMutation<HardwareType_updateHardwareType_Mutation>(
-      UPDATE_HARDWARE_TYPE_MUTATION
+      UPDATE_HARDWARE_TYPE_MUTATION,
     );
 
-  // TODO: handle readonly type without mapping to mutable type
-  const hardwareType = useMemo(
-    () =>
-      hardwareTypeData.hardwareType && {
-        ...hardwareTypeData.hardwareType,
-        partNumbers: [...hardwareTypeData.hardwareType.partNumbers],
-      },
-    [hardwareTypeData.hardwareType]
-  );
-
   const handleUpdateHardwareType = useCallback(
-    (hardwareType: HardwareTypeData) => {
-      const input = {
-        hardwareTypeId,
-        ...hardwareType,
-      };
+    (hardwareType: HardwareTypeOutputData) => {
       updateHardwareType({
-        variables: { input },
-        onCompleted(data, errors) {
+        variables: { hardwareTypeId, input: hardwareType },
+        onCompleted(_data, errors) {
           if (errors) {
             const errorFeedback = errors
-              .map((error) => error.message)
+              .map(({ fields, message }) =>
+                fields.length ? `${fields.join(" ")} ${message}` : message,
+              )
               .join(". \n");
             return setErrorFeedback(errorFeedback);
           }
+          setErrorFeedback(null);
         },
-        onError(error) {
+        onError() {
           setErrorFeedback(
             <FormattedMessage
-              id="pages.HardwareTypeUpdate.creationErrorFeedback"
+              id="pages.HardwareType.creationErrorFeedback"
               defaultMessage="Could not update the hardware type, please try again."
-            />
+            />,
           );
         },
       });
     },
-    [updateHardwareType, hardwareTypeId]
+    [updateHardwareType, hardwareTypeId],
   );
-
-  if (!hardwareType) {
-    return (
-      <Result.NotFound
-        title={
-          <FormattedMessage
-            id="pages.HardwareType.hardwareTypeNotFound.title"
-            defaultMessage="Hardware type not found."
-          />
-        }
-      >
-        <Link route={Route.hardwareTypes}>
-          <FormattedMessage
-            id="pages.HardwareType.hardwareTypeNotFound.message"
-            defaultMessage="Return to the hardware type list."
-          />
-        </Link>
-      </Result.NotFound>
-    );
-  }
 
   return (
     <Page>
@@ -229,12 +197,14 @@ const HardwareTypeContent = ({
         >
           {errorFeedback}
         </Alert>
-        <UpdateHardwareTypeForm
-          initialData={_.pick(hardwareType, ["name", "handle", "partNumbers"])}
-          onSubmit={handleUpdateHardwareType}
-          onDelete={handleShowDeleteModal}
-          isLoading={isUpdatingHardwareType}
-        />
+        <Card className="gap-2 border-0 shadow-sm flex-grow-1 p-4 ">
+          <UpdateHardwareTypeForm
+            hardwareTypeRef={hardwareType}
+            onSubmit={handleUpdateHardwareType}
+            onDelete={handleShowDeleteModal}
+            isLoading={isUpdatingHardwareType}
+          />
+        </Card>
         {showDeleteModal && (
           <DeleteModal
             confirmText={hardwareType.handle}
@@ -267,15 +237,53 @@ const HardwareTypeContent = ({
   );
 };
 
+type HardwareTypeWrapperProps = {
+  getHardwareTypeQuery: PreloadedQuery<HardwareType_getHardwareType_Query>;
+};
+
+const HardwareTypeWrapper = ({
+  getHardwareTypeQuery,
+}: HardwareTypeWrapperProps) => {
+  const { hardwareType } =
+    usePreloadedQuery<HardwareType_getHardwareType_Query>(
+      GET_HARDWARE_TYPE_QUERY,
+      getHardwareTypeQuery,
+    );
+
+  if (!hardwareType) {
+    return (
+      <Result.NotFound
+        title={
+          <FormattedMessage
+            id="pages.HardwareType.hardwareTypeNotFound.title"
+            defaultMessage="Hardware type not found."
+          />
+        }
+      >
+        <Link route={Route.hardwareTypes}>
+          <FormattedMessage
+            id="pages.HardwareType.hardwareTypeNotFound.message"
+            defaultMessage="Return to the hardware type list."
+          />
+        </Link>
+      </Result.NotFound>
+    );
+  }
+
+  return <HardwareTypeContent hardwareType={hardwareType} />;
+};
+
 const HardwareTypePage = () => {
   const { hardwareTypeId = "" } = useParams();
 
   const [getHardwareTypeQuery, getHardwareType] =
     useQueryLoader<HardwareType_getHardwareType_Query>(GET_HARDWARE_TYPE_QUERY);
 
-  useEffect(() => {
-    getHardwareType({ id: hardwareTypeId });
+  const fetchHardwareType = useCallback(() => {
+    getHardwareType({ hardwareTypeId }, { fetchPolicy: "network-only" });
   }, [getHardwareType, hardwareTypeId]);
+
+  useEffect(fetchHardwareType, [fetchHardwareType]);
 
   return (
     <Suspense
@@ -291,12 +299,10 @@ const HardwareTypePage = () => {
             <Page.LoadingError onRetry={props.resetErrorBoundary} />
           </Center>
         )}
-        onReset={() => {
-          getHardwareType({ id: hardwareTypeId });
-        }}
+        onReset={fetchHardwareType}
       >
         {getHardwareTypeQuery && (
-          <HardwareTypeContent getHardwareTypeQuery={getHardwareTypeQuery} />
+          <HardwareTypeWrapper getHardwareTypeQuery={getHardwareTypeQuery} />
         )}
       </ErrorBoundary>
     </Suspense>

@@ -1,55 +1,141 @@
-/*
-  This file is part of Edgehog.
+// This file is part of Edgehog.
+//
+// Copyright 2021-2026 SECO Mind Srl
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//    http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+//
+// SPDX-License-Identifier: Apache-2.0
 
-  Copyright 2021 SECO Mind Srl
-
-  Licensed under the Apache License, Version 2.0 (the "License");
-  you may not use this file except in compliance with the License.
-  You may obtain a copy of the License at
-
-    http://www.apache.org/licenses/LICENSE-2.0
-
-  Unless required by applicable law or agreed to in writing, software
-  distributed under the License is distributed on an "AS IS" BASIS,
-  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-  See the License for the specific language governing permissions and
-  limitations under the License.
-
-  SPDX-License-Identifier: Apache-2.0
- */
-
-import { Suspense, useEffect, useMemo } from "react";
-import { FormattedMessage } from "react-intl";
+import { Suspense, useCallback, useEffect, useState } from "react";
 import { ErrorBoundary } from "react-error-boundary";
-import graphql from "babel-plugin-relay/macro";
+import { FormattedMessage } from "react-intl";
+import type { PreloadedQuery } from "react-relay/hooks";
 import {
+  graphql,
+  usePaginationFragment,
   usePreloadedQuery,
   useQueryLoader,
-  PreloadedQuery,
 } from "react-relay/hooks";
+import { Card } from "react-bootstrap";
 
-import type { SystemModels_getSystemModels_Query } from "api/__generated__/SystemModels_getSystemModels_Query.graphql";
-import Button from "components/Button";
-import Center from "components/Center";
-import SystemModelsTable from "components/SystemModelsTable";
-import Page from "components/Page";
-import Result from "components/Result";
-import Spinner from "components/Spinner";
-import { Link, Route } from "Navigation";
+import type { SystemModels_getSystemModels_Query } from "@/api/__generated__/SystemModels_getSystemModels_Query.graphql";
+import { SystemModels_PaginationQuery } from "@/api/__generated__/SystemModels_PaginationQuery.graphql";
+import { SystemModels_SystemModelsFragment$key } from "@/api/__generated__/SystemModels_SystemModelsFragment.graphql";
+
+import Button from "@/components/ui/button/Button";
+import Center from "@/components/ui/center/Center";
+import Page from "@/components/ui/page/Page";
+import Spinner from "@/components/ui/spinner/Spinner";
+import SystemModelsTable from "@/components/fleet/system-models/system-models-table/SystemModelsTable";
+import { RECORDS_TO_LOAD_FIRST } from "@/constants";
+import useRelayConnectionPagination from "@/hooks/useRelayConnectionPagination";
+import { Link, Route } from "@/Navigation";
 
 const GET_SYSTEM_MODELS_QUERY = graphql`
-  query SystemModels_getSystemModels_Query {
-    systemModels {
-      id
-      handle
-      name
-      hardwareType {
-        name
+  query SystemModels_getSystemModels_Query(
+    $first: Int
+    $after: String
+    $filter: SystemModelFilterInput
+  ) {
+    systemModels(first: $first, after: $after, filter: $filter) {
+      count
+    }
+    ...SystemModels_SystemModelsFragment
+  }
+`;
+
+/* eslint-disable relay/unused-fields */
+const SYSTEM_MODELS_FRAGMENT = graphql`
+  fragment SystemModels_SystemModelsFragment on RootQueryType
+  @refetchable(queryName: "SystemModels_PaginationQuery") {
+    systemModels(first: $first, after: $after, filter: $filter)
+      @connection(key: "SystemModels_systemModels") {
+      edges {
+        node {
+          __typename
+        }
       }
-      partNumbers
+      ...SystemModelsTable_SystemModelEdgeFragment
     }
   }
 `;
+
+interface SystemModelsLayoutContainerProps {
+  systemModelsData: SystemModels_getSystemModels_Query["response"];
+  searchText: string | null;
+  onSearchChange: (text: string) => void;
+}
+const SystemModelsLayoutContainer = ({
+  systemModelsData,
+  searchText,
+  onSearchChange,
+}: SystemModelsLayoutContainerProps) => {
+  const { data, loadNext, hasNext, isLoadingNext, refetch } =
+    usePaginationFragment<
+      SystemModels_PaginationQuery,
+      SystemModels_SystemModelsFragment$key
+    >(SYSTEM_MODELS_FRAGMENT, systemModelsData);
+
+  const { onLoadMore } = useRelayConnectionPagination({
+    hasNext,
+    isLoadingNext,
+    loadNext,
+    refetch,
+    searchText,
+    buildFilter: (text) => {
+      if (text === "") {
+        return undefined;
+      }
+
+      return {
+        or: [
+          { name: { ilike: `%${text}%` } },
+          { handle: { ilike: `%${text}%` } },
+          {
+            partNumbers: {
+              partNumber: {
+                ilike: `%${text}%`,
+              },
+            },
+          },
+          {
+            hardwareType: {
+              name: {
+                ilike: `%${text}%`,
+              },
+            },
+          },
+        ],
+      };
+    },
+  });
+
+  const systemModelsRef = data?.systemModels;
+
+  if (!systemModelsRef) {
+    return null;
+  }
+
+  return (
+    <SystemModelsTable
+      systemModelsRef={systemModelsRef}
+      loading={isLoadingNext}
+      onLoadMore={onLoadMore}
+      searchText={searchText ?? ""}
+      onSearchChange={onSearchChange}
+    />
+  );
+};
 
 type SystemModelsContentProps = {
   getSystemModelsQuery: PreloadedQuery<SystemModels_getSystemModels_Query>;
@@ -58,20 +144,13 @@ type SystemModelsContentProps = {
 const SystemModelsContent = ({
   getSystemModelsQuery,
 }: SystemModelsContentProps) => {
-  const systemModelsData = usePreloadedQuery(
-    GET_SYSTEM_MODELS_QUERY,
-    getSystemModelsQuery
-  );
+  const [searchText, setSearchText] = useState<string | null>(null);
 
-  // TODO: handle readonly type without mapping to mutable type
-  const systemModels = useMemo(
-    () =>
-      systemModelsData.systemModels.map((systemModel) => ({
-        ...systemModel,
-        partNumbers: [...systemModel.partNumbers],
-      })),
-    [systemModelsData]
-  );
+  const systemModelsData =
+    usePreloadedQuery<SystemModels_getSystemModels_Query>(
+      GET_SYSTEM_MODELS_QUERY,
+      getSystemModelsQuery,
+    );
 
   return (
     <Page>
@@ -91,23 +170,13 @@ const SystemModelsContent = ({
         </Button>
       </Page.Header>
       <Page.Main>
-        {systemModels.length === 0 ? (
-          <Result.EmptyList
-            title={
-              <FormattedMessage
-                id="pages.SystemModels.noSystemModels.title"
-                defaultMessage="This space is empty"
-              />
-            }
-          >
-            <FormattedMessage
-              id="pages.SystemModels.noSystemModels.message"
-              defaultMessage="You haven't created any system model yet."
-            />
-          </Result.EmptyList>
-        ) : (
-          <SystemModelsTable data={systemModels} />
-        )}
+        <Card className="gap-2 border-0 shadow-sm flex-grow-1 p-4 ">
+          <SystemModelsLayoutContainer
+            systemModelsData={systemModelsData}
+            searchText={searchText}
+            onSearchChange={setSearchText}
+          />
+        </Card>
       </Page.Main>
     </Page>
   );
@@ -117,7 +186,16 @@ const SystemModelsPage = () => {
   const [getSystemModelsQuery, getSystemModels] =
     useQueryLoader<SystemModels_getSystemModels_Query>(GET_SYSTEM_MODELS_QUERY);
 
-  useEffect(() => getSystemModels({}), [getSystemModels]);
+  const fetchSystemModels = useCallback(
+    () =>
+      getSystemModels(
+        { first: RECORDS_TO_LOAD_FIRST },
+        { fetchPolicy: "store-and-network" },
+      ),
+    [getSystemModels],
+  );
+
+  useEffect(fetchSystemModels, [fetchSystemModels]);
 
   return (
     <Suspense
@@ -133,7 +211,7 @@ const SystemModelsPage = () => {
             <Page.LoadingError onRetry={props.resetErrorBoundary} />
           </Center>
         )}
-        onReset={() => getSystemModels({})}
+        onReset={fetchSystemModels}
       >
         {getSystemModelsQuery && (
           <SystemModelsContent getSystemModelsQuery={getSystemModelsQuery} />

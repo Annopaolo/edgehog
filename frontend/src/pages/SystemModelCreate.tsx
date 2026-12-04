@@ -1,61 +1,63 @@
 /*
-  This file is part of Edgehog.
+ * This file is part of Edgehog.
+ *
+ * Copyright 2021-2026 SECO Mind Srl
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *    http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
 
-  Copyright 2021-2023 SECO Mind Srl
-
-  Licensed under the Apache License, Version 2.0 (the "License");
-  you may not use this file except in compliance with the License.
-  You may obtain a copy of the License at
-
-    http://www.apache.org/licenses/LICENSE-2.0
-
-  Unless required by applicable law or agreed to in writing, software
-  distributed under the License is distributed on an "AS IS" BASIS,
-  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-  See the License for the specific language governing permissions and
-  limitations under the License.
-
-  SPDX-License-Identifier: Apache-2.0
-*/
-
-import { Suspense, useCallback, useEffect, useMemo, useState } from "react";
+import { Suspense, useCallback, useEffect, useState } from "react";
 import { FormattedMessage } from "react-intl";
 import { ErrorBoundary } from "react-error-boundary";
-import graphql from "babel-plugin-relay/macro";
 import {
+  ConnectionHandler,
+  graphql,
   useMutation,
   usePreloadedQuery,
   useQueryLoader,
-  PreloadedQuery,
 } from "react-relay/hooks";
+import type { PreloadedQuery } from "react-relay/hooks";
+import { Card } from "react-bootstrap";
 
-import type { SystemModelCreate_getHardwareTypes_Query } from "api/__generated__/SystemModelCreate_getHardwareTypes_Query.graphql";
-import type { SystemModelCreate_createSystemModel_Mutation } from "api/__generated__/SystemModelCreate_createSystemModel_Mutation.graphql";
-import type { SystemModelCreate_getDefaultTenantLocale_Query } from "api/__generated__/SystemModelCreate_getDefaultTenantLocale_Query.graphql";
-import Alert from "components/Alert";
-import Button from "components/Button";
-import Center from "components/Center";
-import CreateSystemModelForm from "forms/CreateSystemModel";
-import type { SystemModelChanges } from "forms/CreateSystemModel";
-import Page from "components/Page";
-import Result from "components/Result";
-import Spinner from "components/Spinner";
-import { Link, Route, useNavigate } from "Navigation";
+import type {
+  SystemModelCreate_getOptions_Query,
+  SystemModelCreate_getOptions_Query$data,
+} from "@/api/__generated__/SystemModelCreate_getOptions_Query.graphql";
+import type { SystemModelCreate_createSystemModel_Mutation } from "@/api/__generated__/SystemModelCreate_createSystemModel_Mutation.graphql";
 
-const GET_HARDWARE_TYPES_QUERY = graphql`
-  query SystemModelCreate_getHardwareTypes_Query {
-    hardwareTypes {
-      id
-      name
+import Alert from "@/components/ui/alert/Alert";
+import Button from "@/components/ui/button/Button";
+import Center from "@/components/ui/center/Center";
+import CreateSystemModelForm from "@/forms/CreateSystemModel";
+import type { SystemModelOutputData } from "@/forms/CreateSystemModel";
+import Page from "@/components/ui/page/Page";
+import Result from "@/components/ui/result/Result";
+import Spinner from "@/components/ui/spinner/Spinner";
+import { Link, Route, useNavigate } from "@/Navigation";
+import { RECORDS_TO_LOAD_FIRST } from "@/constants";
+
+const GET_CREATE_SYSTEM_MODEL_OPTIONS_QUERY = graphql`
+  query SystemModelCreate_getOptions_Query(
+    $first: Int
+    $after: String
+    $filter: HardwareTypeFilterInput = {}
+  ) {
+    hardwareTypes(first: $first, after: $after, filter: $filter) {
+      count
     }
-  }
-`;
-
-const GET_DEFAULT_TENANT_LOCALE_QUERY = graphql`
-  query SystemModelCreate_getDefaultTenantLocale_Query {
-    tenantInfo {
-      defaultLocale
-    }
+    ...CreateSystemModel_OptionsFragment @arguments(filter: $filter)
   }
 `;
 
@@ -64,101 +66,78 @@ const CREATE_SYSTEM_MODEL_MUTATION = graphql`
     $input: CreateSystemModelInput!
   ) {
     createSystemModel(input: $input) {
-      systemModel {
+      result {
         id
-        name
-        handle
-        description
-        hardwareType {
-          id
-          name
-        }
-        partNumbers
-        pictureUrl
       }
     }
   }
 `;
 
-type SystemModelContentProps = {
-  getHardwareTypesQuery: PreloadedQuery<SystemModelCreate_getHardwareTypes_Query>;
-  getDefaultTenantLocaleQuery: PreloadedQuery<SystemModelCreate_getDefaultTenantLocale_Query>;
+type SystemModelProps = {
+  systemModelOptions: SystemModelCreate_getOptions_Query$data;
 };
 
-const SystemModelContent = ({
-  getHardwareTypesQuery,
-  getDefaultTenantLocaleQuery,
-}: SystemModelContentProps) => {
-  const [errorFeedback, setErrorFeedback] = useState<React.ReactNode>(null);
+const SystemModel = ({ systemModelOptions }: SystemModelProps) => {
   const navigate = useNavigate();
-  const hardwareTypesData = usePreloadedQuery(
-    GET_HARDWARE_TYPES_QUERY,
-    getHardwareTypesQuery
-  );
-  const defaultLocaleData = usePreloadedQuery(
-    GET_DEFAULT_TENANT_LOCALE_QUERY,
-    getDefaultTenantLocaleQuery
-  );
+  const [errorFeedback, setErrorFeedback] = useState<React.ReactNode>(null);
 
   const [createSystemModel, isCreatingSystemModel] =
     useMutation<SystemModelCreate_createSystemModel_Mutation>(
-      CREATE_SYSTEM_MODEL_MUTATION
+      CREATE_SYSTEM_MODEL_MUTATION,
     );
 
-  // TODO: handle readonly type without mapping to mutable type
-  const hardwareTypes = useMemo(
-    () =>
-      hardwareTypesData.hardwareTypes.map((hardwareType) => ({
-        ...hardwareType,
-      })),
-    [hardwareTypesData]
-  );
-  const locale = useMemo(
-    () => defaultLocaleData.tenantInfo.defaultLocale,
-    [defaultLocaleData]
-  );
-
   const handleCreateSystemModel = useCallback(
-    (systemModel: SystemModelChanges) => {
+    (systemModel: SystemModelOutputData) => {
       createSystemModel({
         variables: { input: systemModel },
         onCompleted(data, errors) {
-          if (errors) {
-            const errorFeedback = errors
-              .map((error) => error.message)
-              .join(". \n");
-            return setErrorFeedback(errorFeedback);
-          }
-          const systemModelId = data.createSystemModel?.systemModel.id;
+          const systemModelId = data.createSystemModel?.result?.id;
           if (systemModelId) {
-            navigate({
+            return navigate({
               route: Route.systemModelsEdit,
               params: { systemModelId },
             });
-          } else {
-            navigate({ route: Route.systemModels });
+          }
+          if (errors) {
+            const errorFeedback = errors
+              .map(({ fields, message }) =>
+                fields.length ? `${fields.join(" ")} ${message}` : message,
+              )
+              .join(". \n");
+            return setErrorFeedback(errorFeedback);
           }
         },
-        onError(error) {
+        onError() {
           setErrorFeedback(
             <FormattedMessage
               id="pages.SystemModelCreate.creationErrorFeedback"
               defaultMessage="Could not create the system model, please try again."
-            />
+            />,
           );
         },
-        updater(store) {
+        updater(store, data) {
+          if (!data?.createSystemModel?.result) {
+            return;
+          }
+
           const systemModel = store
             .getRootField("createSystemModel")
-            .getLinkedRecord("systemModel");
+            .getLinkedRecord("result");
           const root = store.getRoot();
 
-          const systemModels = root.getLinkedRecords("systemModels");
-          if (systemModels) {
-            root.setLinkedRecords(
-              [...systemModels, systemModel],
-              "systemModels"
+          const connection = ConnectionHandler.getConnection(
+            root,
+            "SystemModelsTable_systemModels",
+          );
+
+          if (connection && systemModel) {
+            const edge = ConnectionHandler.createEdge(
+              store,
+              connection,
+              systemModel,
+              "SystemModelEdge",
             );
+            ConnectionHandler.insertEdgeBefore(connection, edge);
           }
 
           root.getLinkedRecords("devices")?.forEach((device) => {
@@ -169,77 +148,88 @@ const SystemModelContent = ({
         },
       });
     },
-    [createSystemModel, navigate]
+    [createSystemModel, navigate],
   );
 
   return (
-    <Page>
-      <Page.Header
-        title={
-          <FormattedMessage
-            id="pages.SystemModelCreate.title"
-            defaultMessage="Create System Model"
-          />
-        }
+    <>
+      <Alert
+        show={!!errorFeedback}
+        variant="danger"
+        onClose={() => setErrorFeedback(null)}
+        dismissible
+      >
+        {errorFeedback}
+      </Alert>
+      <CreateSystemModelForm
+        optionsRef={systemModelOptions}
+        onSubmit={handleCreateSystemModel}
+        isLoading={isCreatingSystemModel}
       />
-      <Page.Main>
-        {hardwareTypes.length === 0 ? (
-          <Result.EmptyList
-            title={
-              <FormattedMessage
-                id="pages.SystemModelCreate.noHardwareTypes.title"
-                defaultMessage="You haven't created any hardware type yet"
-              />
-            }
-          >
-            <p>
-              <FormattedMessage
-                id="pages.SystemModelCreate.noHardwareTypes.message"
-                defaultMessage="You need at least one hardware type to create an application model"
-              />
-            </p>
-            <Button as={Link} route={Route.hardwareTypesNew}>
-              <FormattedMessage
-                id="pages.SystemModelCreate.noHardwareTypes.createButton"
-                defaultMessage="Create Hardware Type"
-              />
-            </Button>
-          </Result.EmptyList>
-        ) : (
-          <>
-            <Alert
-              show={!!errorFeedback}
-              variant="danger"
-              onClose={() => setErrorFeedback(null)}
-              dismissible
-            >
-              {errorFeedback}
-            </Alert>
-            <CreateSystemModelForm
-              hardwareTypes={hardwareTypes}
-              locale={locale}
-              onSubmit={handleCreateSystemModel}
-              isLoading={isCreatingSystemModel}
-            />
-          </>
-        )}
-      </Page.Main>
-    </Page>
+    </>
   );
 };
 
-const SystemModelCreatePage = () => {
-  const [getHardwareTypesQuery, getHardwareTypes] =
-    useQueryLoader<SystemModelCreate_getHardwareTypes_Query>(
-      GET_HARDWARE_TYPES_QUERY
-    );
-  const [getDefaultTenantLocaleQuery, getDefaultTenantLocale] =
-    useQueryLoader<SystemModelCreate_getDefaultTenantLocale_Query>(
-      GET_DEFAULT_TENANT_LOCALE_QUERY
+const NoHardwareTypes = () => (
+  <Result.EmptyList
+    title={
+      <FormattedMessage
+        id="pages.SystemModelCreate.noHardwareTypes.title"
+        defaultMessage="You haven't created any hardware type yet"
+      />
+    }
+  >
+    <p>
+      <FormattedMessage
+        id="pages.SystemModelCreate.noHardwareTypes.message"
+        defaultMessage="You need at least one hardware type to create an application model"
+      />
+    </p>
+    <Button as={Link} route={Route.hardwareTypesNew}>
+      <FormattedMessage
+        id="pages.SystemModelCreate.noHardwareTypes.createButton"
+        defaultMessage="Create Hardware Type"
+      />
+    </Button>
+  </Result.EmptyList>
+);
+
+type SystemModelWrapperProps = {
+  getCreateSystemModelOptionsQuery: PreloadedQuery<SystemModelCreate_getOptions_Query>;
+};
+
+const SystemModelWrapper = ({
+  getCreateSystemModelOptionsQuery,
+}: SystemModelWrapperProps) => {
+  const systemModelOptions =
+    usePreloadedQuery<SystemModelCreate_getOptions_Query>(
+      GET_CREATE_SYSTEM_MODEL_OPTIONS_QUERY,
+      getCreateSystemModelOptionsQuery,
     );
 
-  useEffect(() => getHardwareTypes({}), [getHardwareTypes]);
-  useEffect(() => getDefaultTenantLocale({}), [getDefaultTenantLocale]);
+  const { hardwareTypes } = systemModelOptions;
+  if (hardwareTypes?.count === 0) {
+    return <NoHardwareTypes />;
+  }
+  return <SystemModel systemModelOptions={systemModelOptions} />;
+};
+
+const SystemModelCreatePage = () => {
+  const [getCreateSystemModelOptionsQuery, getCreateSystemModelOptions] =
+    useQueryLoader<SystemModelCreate_getOptions_Query>(
+      GET_CREATE_SYSTEM_MODEL_OPTIONS_QUERY,
+    );
+
+  const fetchCreateSystemModelOptions = useCallback(
+    () =>
+      getCreateSystemModelOptions(
+        { first: RECORDS_TO_LOAD_FIRST },
+        { fetchPolicy: "network-only" },
+      ),
+    [getCreateSystemModelOptions],
+  );
+
+  useEffect(fetchCreateSystemModelOptions, [fetchCreateSystemModelOptions]);
 
   return (
     <Suspense
@@ -255,13 +245,28 @@ const SystemModelCreatePage = () => {
             <Page.LoadingError onRetry={props.resetErrorBoundary} />
           </Center>
         )}
-        onReset={() => getHardwareTypes({})}
+        onReset={fetchCreateSystemModelOptions}
       >
-        {getHardwareTypesQuery && getDefaultTenantLocaleQuery && (
-          <SystemModelContent
-            getHardwareTypesQuery={getHardwareTypesQuery}
-            getDefaultTenantLocaleQuery={getDefaultTenantLocaleQuery}
-          />
+        {getCreateSystemModelOptionsQuery && (
+          <Page>
+            <Page.Header
+              title={
+                <FormattedMessage
+                  id="pages.SystemModelCreate.title"
+                  defaultMessage="Create System Model"
+                />
+              }
+            />
+            <Page.Main>
+              <Card className="gap-2 border-0 shadow-sm flex-grow-1 p-4 ">
+                <SystemModelWrapper
+                  getCreateSystemModelOptionsQuery={
+                    getCreateSystemModelOptionsQuery
+                  }
+                />
+              </Card>
+            </Page.Main>
+          </Page>
         )}
       </ErrorBoundary>
     </Suspense>

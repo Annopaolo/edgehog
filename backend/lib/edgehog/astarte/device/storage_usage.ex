@@ -1,7 +1,7 @@
 #
 # This file is part of Edgehog.
 #
-# Copyright 2021 SECO Mind Srl
+# Copyright 2021-2026 SECO Mind Srl
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
@@ -19,6 +19,7 @@
 #
 
 defmodule Edgehog.Astarte.Device.StorageUsage do
+  @moduledoc false
   @behaviour Edgehog.Astarte.Device.StorageUsage.Behaviour
 
   alias Astarte.Client.AppEngine
@@ -29,13 +30,12 @@ defmodule Edgehog.Astarte.Device.StorageUsage do
   def get(%AppEngine{} = client, device_id) do
     # TODO: right now we request the whole interface at once and longinteger
     # values are returned as strings by Astarte, since the interface is of
-    # type Object Aggregrate.
+    # type Object Aggregate.
     # For details, see https://github.com/astarte-platform/astarte/issues/630
     with {:ok, %{"data" => data}} <-
-           AppEngine.Devices.get_datastream_data(client, device_id, @interface, limit: 1) do
+           AppEngine.Devices.get_datastream_data(client, device_id, @interface, query: [limit: 1]) do
       storage_units =
-        data
-        |> Enum.map(fn
+        Enum.map(data, fn
           {label, [storage_unit]} -> parse_storage_unit(label, storage_unit)
           # TODO: handle value as single object too, as a workaround for the issue:
           # https://github.com/astarte-platform/astarte/issues/707
@@ -46,22 +46,26 @@ defmodule Edgehog.Astarte.Device.StorageUsage do
     end
   end
 
-  defp parse_storage_unit(unit_label, storage_unit) when is_binary(unit_label) do
+  defp parse_storage_unit(nil, storage_unit), do: parse_storage_unit("unknown", storage_unit)
+
+  defp parse_storage_unit(unit_label, storage_unit) do
     %StorageUnit{
       label: unit_label,
       total_bytes: parse_longinteger(storage_unit["totalBytes"]),
-      free_bytes: parse_longinteger(storage_unit["freeBytes"])
+      free_bytes: parse_longinteger(storage_unit["freeBytes"]),
+      name: storage_unit["name"],
+      mounts: storage_unit["mounts"],
+      fstype: storage_unit["fstype"],
+      kind: storage_unit["kind"]
     }
   end
 
-  defp parse_longinteger(string) when is_binary(string) do
+  defp parse_longinteger(nil), do: nil
+
+  defp parse_longinteger(string) do
     case Integer.parse(string) do
       {integer, _remainder} -> integer
       _ -> nil
     end
-  end
-
-  defp parse_longinteger(_term) do
-    nil
   end
 end

@@ -1,134 +1,117 @@
-/*
-  This file is part of Edgehog.
+// This file is part of Edgehog.
+//
+// Copyright 2021 - 2026 SECO Mind Srl
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//    http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+//
+// SPDX-License-Identifier: Apache-2.0
 
-  Copyright 2021,2022 SECO Mind Srl
-
-  Licensed under the Apache License, Version 2.0 (the "License");
-  you may not use this file except in compliance with the License.
-  You may obtain a copy of the License at
-
-    http://www.apache.org/licenses/LICENSE-2.0
-
-  Unless required by applicable law or agreed to in writing, software
-  distributed under the License is distributed on an "AS IS" BASIS,
-  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-  See the License for the specific language governing permissions and
-  limitations under the License.
-
-  SPDX-License-Identifier: Apache-2.0
-*/
-
-import React, { useCallback } from "react";
+import { useCallback, useMemo, useState } from "react";
 import { useForm, useFieldArray } from "react-hook-form";
 import { FormattedMessage } from "react-intl";
-import { yupResolver } from "@hookform/resolvers/yup";
+import { graphql, useFragment } from "react-relay/hooks";
+import { zodResolver } from "@hookform/resolvers/zod";
 
-import Button from "components/Button";
-import Col from "components/Col";
-import Form from "components/Form";
-import Icon from "components/Icon";
-import Row from "components/Row";
-import Spinner from "components/Spinner";
-import Stack from "components/Stack";
-import { hardwareTypeHandleSchema, messages, yup } from "forms";
+import type { UpdateHardwareType_HardwareTypeFragment$key } from "@/api/__generated__/UpdateHardwareType_HardwareTypeFragment.graphql";
 
-const FormRow = ({
-  id,
-  label,
-  children,
-}: {
-  id: string;
-  label: React.ReactNode;
-  children: React.ReactNode;
-}) => (
-  <Form.Group as={Row} controlId={id}>
-    <Form.Label column sm={3}>
-      {label}
-    </Form.Label>
-    <Col sm={9}>{children}</Col>
-  </Form.Group>
-);
+import Button from "@/components/ui/button/Button";
+import Form from "@/components/ui/form/Form";
+import Icon from "@/components/ui/icon/Icon";
+import Spinner from "@/components/ui/spinner/Spinner";
+import Stack from "@/components/ui/stack/Stack";
+import { FormRow } from "@/components/ui/form-row/FormRow";
+import { HardwareTypeFormData, hardwareTypeSchema } from "@/forms/validation";
+import FormFeedback from "@/forms/FormFeedback";
+import { HardwareTypeOutputData } from "@/forms/CreateHardwareType";
 
-type HardwareTypeData = {
-  name: string;
-  handle: string;
-  partNumbers: string[];
-};
+const UPDATE_HARDWARE_TYPE_FRAGMENT = graphql`
+  fragment UpdateHardwareType_HardwareTypeFragment on HardwareType {
+    name
+    handle
+    partNumbers {
+      count
+      edges {
+        node {
+          partNumber
+        }
+      }
+    }
+  }
+`;
 
-type PartNumber = { value: string };
-
-type FormData = {
-  name: string;
-  handle: string;
-  partNumbers: PartNumber[];
-};
-
-const hardwareTypeSchema = yup
-  .object({
-    name: yup.string().required(),
-    handle: hardwareTypeHandleSchema.required(),
-    partNumbers: yup
-      .array()
-      .required()
-      .min(1)
-      .of(
-        yup
-          .object({ value: yup.string().required() })
-          .required()
-          .test("unique", messages.unique.id, (partNumber, context) => {
-            const itemIndex = context.parent.indexOf(partNumber);
-            return !context.parent.find(
-              (pn: PartNumber, index: number) =>
-                pn.value === partNumber.value && index < itemIndex
-            );
-          })
-      ),
-  })
-  .required();
-
-const transformInputData = (data: HardwareTypeData): FormData => ({
-  ...data,
-  partNumbers:
-    data.partNumbers.length > 0
-      ? data.partNumbers.map((pn) => ({ value: pn }))
-      : [{ value: "" }], // default with at least one empty part number
-});
-
-const transformOutputData = (data: FormData): HardwareTypeData => ({
+const transformOutputData = (
+  data: HardwareTypeFormData,
+): HardwareTypeOutputData => ({
   ...data,
   partNumbers: data.partNumbers.map((pn) => pn.value),
 });
 
 type Props = {
-  initialData: HardwareTypeData;
+  hardwareTypeRef: UpdateHardwareType_HardwareTypeFragment$key;
   isLoading?: boolean;
-  onSubmit: (data: HardwareTypeData) => void;
+  onSubmit: (data: HardwareTypeOutputData) => void;
   onDelete: () => void;
 };
 
 const UpdateHardwareTypeForm = ({
-  initialData,
+  hardwareTypeRef,
   isLoading = false,
   onSubmit,
   onDelete,
 }: Props) => {
+  const hardwareType = useFragment(
+    UPDATE_HARDWARE_TYPE_FRAGMENT,
+    hardwareTypeRef,
+  );
+
+  const defaultValues = useMemo<HardwareTypeFormData>(
+    () => ({
+      name: hardwareType.name,
+      handle: hardwareType.handle,
+      partNumbers:
+        hardwareType.partNumbers?.count && hardwareType.partNumbers.count > 0
+          ? (hardwareType.partNumbers.edges?.map(
+              ({ node: { partNumber } }) => ({
+                value: partNumber,
+              }),
+            ) ?? [])
+          : [{ value: "" }], // default with at least one empty part number
+    }),
+    [hardwareType.name, hardwareType.handle, hardwareType.partNumbers],
+  );
+
   const {
     control,
     register,
     handleSubmit,
     formState: { errors, isDirty },
-  } = useForm<FormData>({
-    mode: "onTouched",
-    defaultValues: initialData && transformInputData(initialData),
-    resolver: yupResolver(hardwareTypeSchema),
+    reset,
+  } = useForm<HardwareTypeFormData>({
+    mode: "onChange",
+    defaultValues,
+    resolver: zodResolver(hardwareTypeSchema),
   });
+
+  const [prevDefaultValues, setPrevDefaultValues] = useState(defaultValues);
+  if (prevDefaultValues !== defaultValues) {
+    reset(defaultValues);
+    setPrevDefaultValues(defaultValues);
+  }
 
   const partNumbers = useFieldArray({
     control,
     name: "partNumbers",
   });
-
-  const onFormSubmit = (data: FormData) => onSubmit(transformOutputData(data));
 
   const handleAddPartNumber = useCallback(() => {
     partNumbers.append({ value: "" });
@@ -142,10 +125,13 @@ const UpdateHardwareTypeForm = ({
         partNumbers.update(index, { value: "" });
       }
     },
-    [partNumbers]
+    [partNumbers],
   );
 
+  const canReset = isDirty && !isLoading;
   const canSubmit = !isLoading && isDirty;
+  const onFormSubmit = (data: HardwareTypeFormData) =>
+    onSubmit(transformOutputData(data));
 
   return (
     <form onSubmit={handleSubmit(onFormSubmit)}>
@@ -154,39 +140,31 @@ const UpdateHardwareTypeForm = ({
           id="hardware-type-form-name"
           label={
             <FormattedMessage
-              id="components.UpdateHardwareTypeForm.nameLabel"
+              id="forms.UpdateHardwareType.nameLabel"
               defaultMessage="Name"
             />
           }
         >
           <Form.Control {...register("name")} isInvalid={!!errors.name} />
-          <Form.Control.Feedback type="invalid">
-            {errors.name?.message && (
-              <FormattedMessage id={errors.name?.message} />
-            )}
-          </Form.Control.Feedback>
+          <FormFeedback feedback={errors.name?.message} />
         </FormRow>
         <FormRow
           id="hardware-type-form-handle"
           label={
             <FormattedMessage
-              id="components.UpdateHardwareTypeForm.handleLabel"
+              id="forms.UpdateHardwareType.handleLabel"
               defaultMessage="Handle"
             />
           }
         >
           <Form.Control {...register("handle")} isInvalid={!!errors.handle} />
-          <Form.Control.Feedback type="invalid">
-            {errors.handle?.message && (
-              <FormattedMessage id={errors.handle?.message} />
-            )}
-          </Form.Control.Feedback>
+          <FormFeedback feedback={errors.handle?.message} />
         </FormRow>
         <FormRow
           id="hardware-type-form-part-numbers"
           label={
             <FormattedMessage
-              id="components.UpdateHardwareTypeForm.partNumbersLabel"
+              id="forms.UpdateHardwareType.partNumbersLabel"
               defaultMessage="Part Numbers"
             />
           }
@@ -199,17 +177,14 @@ const UpdateHardwareTypeForm = ({
                     {...register(`partNumbers.${index}.value`)}
                     isInvalid={!!errors.partNumbers?.[index]}
                   />
-                  <Form.Control.Feedback type="invalid">
-                    {errors.partNumbers?.[index]?.value?.message && (
-                      <FormattedMessage
-                        id={errors.partNumbers?.[index]?.value?.message}
-                      />
-                    )}
-                  </Form.Control.Feedback>
+                  <FormFeedback
+                    feedback={errors.partNumbers?.[index]?.value?.message}
+                  />
                 </Stack>
                 <Button
                   className="mb-auto"
                   variant="danger"
+                  disabled={isLoading}
                   onClick={() => handleDeletePartNumber(index)}
                 >
                   <Icon icon="delete" />
@@ -219,35 +194,48 @@ const UpdateHardwareTypeForm = ({
             <Button
               className="me-auto"
               variant="secondary"
+              disabled={isLoading}
               onClick={handleAddPartNumber}
             >
               <FormattedMessage
-                id="components.UpdateHardwareTypeForm.addPartNumberButton"
+                id="forms.UpdateHardwareType.addPartNumberButton"
                 defaultMessage="Add Part Number"
               />
             </Button>
           </Stack>
         </FormRow>
-        <div className="d-flex justify-content-end align-items-center gap-2">
+        <Stack
+          direction="horizontal"
+          gap={3}
+          className="justify-content-end align-items-center"
+        >
           <Button variant="primary" type="submit" disabled={!canSubmit}>
             {isLoading && <Spinner size="sm" className="me-2" />}
             <FormattedMessage
-              id="components.UpdateHardwareTypeForm.submitButton"
+              id="forms.UpdateHardwareType.submitButton"
               defaultMessage="Update"
+            />
+          </Button>
+          <Button
+            variant="secondary"
+            disabled={!canReset}
+            onClick={() => reset()}
+          >
+            <FormattedMessage
+              id="forms.UpdateHardwareType.resetButton"
+              defaultMessage="Reset"
             />
           </Button>
           <Button variant="danger" onClick={onDelete}>
             <FormattedMessage
-              id="components.UpdateHardwareTypeForm.deleteButton"
+              id="forms.UpdateHardwareType.deleteButton"
               defaultMessage="Delete"
             />
           </Button>
-        </div>
+        </Stack>
       </Stack>
     </form>
   );
 };
-
-export type { HardwareTypeData };
 
 export default UpdateHardwareTypeForm;

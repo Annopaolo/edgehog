@@ -19,13 +19,21 @@
 #
 
 defmodule Edgehog.BaseImages.BucketStorage do
+  @moduledoc false
   @behaviour Edgehog.BaseImages.Storage
 
   alias Edgehog.BaseImages.BaseImage
+  alias Edgehog.BaseImages.Storage
   alias Edgehog.BaseImages.Uploaders
 
-  @impl true
-  def store(%BaseImage{} = scope, %Plug.Upload{} = upload) do
+  @impl Storage
+  def store(tenant_id, base_image_collection_id, base_image_version, %Plug.Upload{} = upload) do
+    scope = %{
+      tenant_id: tenant_id,
+      base_image_collection_id: base_image_collection_id,
+      base_image_version: base_image_version
+    }
+
     with {:ok, file_name} <- Uploaders.BaseImage.store({upload, scope}) do
       # TODO: investigate URL signing instead of public access
       file_url = Uploaders.BaseImage.url({file_name, scope})
@@ -33,9 +41,21 @@ defmodule Edgehog.BaseImages.BucketStorage do
     end
   end
 
-  @impl true
-  def delete(%BaseImage{} = scope) do
-    %BaseImage{url: url} = scope
+  @impl Storage
+  def delete(%BaseImage{} = base_image) do
+    %BaseImage{
+      url: url,
+      tenant_id: tenant_id,
+      version: base_image_version,
+      base_image_collection_id: base_image_collection_id
+    } = base_image
+
+    scope = %{
+      tenant_id: tenant_id,
+      base_image_collection_id: base_image_collection_id,
+      base_image_version: base_image_version
+    }
+
     Uploaders.BaseImage.delete({url, scope})
   end
 end

@@ -1,0 +1,59 @@
+# This file is part of Edgehog.
+#
+# Copyright 2026 SECO Mind Srl
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#    http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
+# SPDX-License-Identifier: Apache-2.0
+
+name: OpenFGA Tests
+
+on:
+  workflow_call:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  MIX_ENV: test
+  GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+jobs:
+  test-model:
+    runs-on: ubuntu-latest
+    services:
+      openfga:
+        image: openfga/openfga:v1.23.0
+        command: run
+        ports:
+          - 8080:8080
+          - 8081:8081
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - name: Install OpenFGA cli
+        uses: jaxxstorm/action-install-gh-release@cd6b2b78ad38bdd294341cda064ec0692b06215b # v1.14.0
+        with:
+          repo: openfga/cli
+          cache: enable
+      - name: Validate OpenFGA model
+        run: |
+          fga model validate --file fga/openfga/fga.mod --format modular
+      - uses: openfga/action-openfga-test@4c0f4d245aa1375be20f0db8d242d84354c7bf10 # v0.2.0
+        with:
+          test_path: fga/openfga/tests
+          fga_cli_version: "v0.7.20"

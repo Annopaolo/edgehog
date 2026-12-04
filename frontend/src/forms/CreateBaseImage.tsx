@@ -1,162 +1,162 @@
-/*
-  This file is part of Edgehog.
+// This file is part of Edgehog.
+//
+// Copyright 2023 - 2026 SECO Mind Srl
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//    http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+//
+// SPDX-License-Identifier: Apache-2.0
 
-  Copyright 2023 SECO Mind Srl
-
-  Licensed under the Apache License, Version 2.0 (the "License");
-  you may not use this file except in compliance with the License.
-  You may obtain a copy of the License at
-
-    http://www.apache.org/licenses/LICENSE-2.0
-
-  Unless required by applicable law or agreed to in writing, software
-  distributed under the License is distributed on an "AS IS" BASIS,
-  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-  See the License for the specific language governing permissions and
-  limitations under the License.
-
-  SPDX-License-Identifier: Apache-2.0
-*/
-
-import React from "react";
 import { useForm } from "react-hook-form";
 import { FormattedMessage } from "react-intl";
-import { yupResolver } from "@hookform/resolvers/yup";
+import { graphql, useFragment } from "react-relay/hooks";
+import { zodResolver } from "@hookform/resolvers/zod";
 
-import Button from "components/Button";
-import Col from "components/Col";
-import Form from "components/Form";
-import Row from "components/Row";
-import Spinner from "components/Spinner";
-import Stack from "components/Stack";
-import {
-  baseImageFileSchema,
-  baseImageVersionSchema,
-  baseImageStartingVersionRequirementSchema,
-  yup,
-} from "forms";
+import Button from "@/components/ui/button/Button";
+import Form from "@/components/ui/form/Form";
+import Spinner from "@/components/ui/spinner/Spinner";
+import Stack from "@/components/ui/stack/Stack";
+import { FormRow } from "@/components/ui/form-row/FormRow";
 
-const FormRow = ({
-  id,
-  label,
-  children,
-}: {
-  id: string;
-  label: React.ReactNode;
-  children: React.ReactNode;
-}) => (
-  <Form.Group as={Row} controlId={id}>
-    <Form.Label column sm={3}>
-      {label}
-    </Form.Label>
-    <Col sm={9}>{children}</Col>
-  </Form.Group>
-);
+import type {
+  CreateBaseImage_BaseImageCollectionFragment$key,
+  CreateBaseImage_BaseImageCollectionFragment$data,
+} from "@/api/__generated__/CreateBaseImage_BaseImageCollectionFragment.graphql";
+import type { CreateBaseImage_OptionsFragment$key } from "@/api/__generated__/CreateBaseImage_OptionsFragment.graphql";
+import { BaseImageFormData, baseImageSchema } from "@/forms/validation";
+import FormFeedback from "@/forms/FormFeedback";
 
-type BaseImageData = {
+const CREATE_BASE_IMAGE_FRAGMENT = graphql`
+  fragment CreateBaseImage_BaseImageCollectionFragment on BaseImageCollection {
+    id
+    name
+  }
+`;
+
+const CREATE_BASE_IMAGE_OPTIONS_FRAGMENT = graphql`
+  fragment CreateBaseImage_OptionsFragment on RootQueryType {
+    tenantInfo {
+      defaultLocale
+    }
+  }
+`;
+
+type BaseImageOutputData = {
   baseImageCollectionId: string;
   file: File;
   version: string;
   startingVersionRequirement: string;
-  releaseDisplayName: {
-    locale: string;
-    text: string;
-  };
-  description: {
-    locale: string;
-    text: string;
-  };
+  localizedReleaseDisplayNames?: {
+    languageTag: string;
+    value: string;
+  }[];
+  localizedDescriptions?: {
+    languageTag: string;
+    value: string;
+  }[];
 };
-
-type FormData = {
-  baseImageCollection: string;
-  file: FileList | null;
-  version: string;
-  startingVersionRequirement: string;
-  releaseDisplayName: string;
-  description: string;
-};
-
-const baseImageSchema = yup
-  .object({
-    baseImageCollection: yup.string().required(),
-    file: baseImageFileSchema.required(),
-    version: baseImageVersionSchema.required(),
-    startingVersionRequirement: baseImageStartingVersionRequirementSchema,
-    releaseDisplayName: yup.string(),
-    description: yup.string(),
-  })
-  .required();
 
 const transformInputData = (
-  baseImageCollection: BaseImageCollection
-): FormData => ({
+  baseImageCollection: CreateBaseImage_BaseImageCollectionFragment$data,
+): BaseImageFormData => ({
   baseImageCollection: baseImageCollection.name,
-  file: null,
+  file: undefined,
   version: "",
   startingVersionRequirement: "",
   description: "",
   releaseDisplayName: "",
 });
 
-type FormOutput = FormData & {
+type FormOutput = BaseImageFormData & {
   file: FileList;
 };
 
 const transformOutputData = (
-  baseImageCollection: BaseImageCollection,
+  baseImageCollection: CreateBaseImage_BaseImageCollectionFragment$data,
   locale: string,
-  data: FormOutput
-): BaseImageData => ({
-  baseImageCollectionId: baseImageCollection.id,
-  file: data.file[0],
-  version: data.version,
-  startingVersionRequirement: data.startingVersionRequirement,
-  releaseDisplayName: {
-    locale,
-    text: data.releaseDisplayName,
-  },
-  description: {
-    locale,
-    text: data.description,
-  },
-});
+  data: FormOutput,
+): BaseImageOutputData => {
+  const baseImage: BaseImageOutputData = {
+    baseImageCollectionId: baseImageCollection.id,
+    file: data.file[0],
+    version: data.version,
+    startingVersionRequirement: data.startingVersionRequirement,
+  };
 
-type BaseImageCollection = {
-  id: string;
-  name: string;
+  if (data.releaseDisplayName) {
+    baseImage.localizedReleaseDisplayNames = [
+      {
+        languageTag: locale,
+        value: data.releaseDisplayName,
+      },
+    ];
+  }
+
+  if (data.description) {
+    baseImage.localizedDescriptions = [
+      {
+        languageTag: locale,
+        value: data.description,
+      },
+    ];
+  }
+
+  return baseImage;
 };
 
 type Props = {
-  baseImageCollection: BaseImageCollection;
-  locale: string;
+  baseImageCollectionRef: CreateBaseImage_BaseImageCollectionFragment$key;
+  optionsRef: CreateBaseImage_OptionsFragment$key;
   isLoading?: boolean;
-  onSubmit: (data: BaseImageData) => void;
+  onSubmit: (data: BaseImageOutputData) => void;
 };
 
 const CreateBaseImageForm = ({
-  baseImageCollection,
-  locale,
+  baseImageCollectionRef,
+  optionsRef,
   isLoading = false,
   onSubmit,
 }: Props) => {
+  const baseImageCollectionData = useFragment(
+    CREATE_BASE_IMAGE_FRAGMENT,
+    baseImageCollectionRef,
+  );
+  const {
+    tenantInfo: { defaultLocale: locale },
+  } = useFragment(CREATE_BASE_IMAGE_OPTIONS_FRAGMENT, optionsRef);
+
   const {
     register,
     handleSubmit,
     formState: { errors },
-  } = useForm<FormData>({
+  } = useForm<BaseImageFormData>({
     mode: "onTouched",
-    defaultValues: transformInputData(baseImageCollection),
-    resolver: yupResolver(baseImageSchema),
+    defaultValues: transformInputData(baseImageCollectionData),
+    resolver: zodResolver(baseImageSchema),
   });
 
-  const onFormSubmit = (data: FormData) => {
+  const onFormSubmit = (data: BaseImageFormData) => {
     if (data.file instanceof FileList && data.file[0]) {
-      const baseImageData = {
+      const baseImageOutputData = {
         ...data,
         file: data.file,
       };
-      onSubmit(transformOutputData(baseImageCollection, locale, baseImageData));
+      onSubmit(
+        transformOutputData(
+          baseImageCollectionData,
+          locale,
+          baseImageOutputData,
+        ),
+      );
     }
   };
 
@@ -192,11 +192,7 @@ const CreateBaseImageForm = ({
             {...register("file")}
             isInvalid={!!errors.file}
           />
-          <Form.Control.Feedback type="invalid">
-            {errors.file?.message && (
-              <FormattedMessage id={errors.file?.message} />
-            )}
-          </Form.Control.Feedback>
+          <FormFeedback feedback={errors.file?.message} />
         </FormRow>
         <FormRow
           id="create-base-image-form-version"
@@ -208,11 +204,7 @@ const CreateBaseImageForm = ({
           }
         >
           <Form.Control {...register("version")} isInvalid={!!errors.version} />
-          <Form.Control.Feedback type="invalid">
-            {errors.version?.message && (
-              <FormattedMessage id={errors.version?.message} />
-            )}
-          </Form.Control.Feedback>
+          <FormFeedback feedback={errors.version?.message} />
         </FormRow>
         <FormRow
           id="create-base-image-form-starting-version-requirement"
@@ -227,13 +219,7 @@ const CreateBaseImageForm = ({
             {...register("startingVersionRequirement")}
             isInvalid={!!errors.startingVersionRequirement}
           />
-          <Form.Control.Feedback type="invalid">
-            {errors.startingVersionRequirement?.message && (
-              <FormattedMessage
-                id={errors.startingVersionRequirement?.message}
-              />
-            )}
-          </Form.Control.Feedback>
+          <FormFeedback feedback={errors.startingVersionRequirement?.message} />
         </FormRow>
         <FormRow
           id="create-base-image-form-release-display-name"
@@ -277,6 +263,6 @@ const CreateBaseImageForm = ({
   );
 };
 
-export type { BaseImageData };
+export type { BaseImageOutputData };
 
 export default CreateBaseImageForm;

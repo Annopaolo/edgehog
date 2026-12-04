@@ -1,0 +1,318 @@
+// This file is part of Edgehog.
+//
+// Copyright 2023 - 2026 SECO Mind Srl
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//    http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+//
+// SPDX-License-Identifier: Apache-2.0
+
+import { useCallback, useMemo, useEffect } from "react";
+import { useForm, Controller } from "react-hook-form";
+import { useIntl, FormattedMessage } from "react-intl";
+import { graphql, useFragment } from "react-relay/hooks";
+import { zodResolver } from "@hookform/resolvers/zod";
+
+import Button from "@/components/ui/button/Button";
+import Form from "@/components/ui/form/Form";
+import MultiSelect from "@/components/ui/multi-select/MultiSelect";
+import Spinner from "@/components/ui/spinner/Spinner";
+import Stack from "@/components/ui/stack/Stack";
+import { FormRow } from "@/components/ui/form-row/FormRow";
+
+import type { UpdateChannel_ChannelFragment$key } from "@/api/__generated__/UpdateChannel_ChannelFragment.graphql";
+import type { UpdateChannel_OptionsFragment$key } from "@/api/__generated__/UpdateChannel_OptionsFragment.graphql";
+import {
+  ChannelUpdateFormData,
+  TargetGroupExtended,
+  updateChannelSchema,
+} from "@/forms/validation";
+import FormFeedback from "@/forms/FormFeedback";
+
+const UPDATE_UPDATE_CHANNEL_FRAGMENT = graphql`
+  fragment UpdateChannel_ChannelFragment on Channel {
+    id
+    name
+    handle
+    targetGroups {
+      edges {
+        node {
+          id
+          name
+          channel {
+            id
+            name
+          }
+        }
+      }
+    }
+  }
+`;
+
+const UPDATE_UPDATE_CHANNEL_OPTIONS_FRAGMENT = graphql`
+  fragment UpdateChannel_OptionsFragment on RootQueryType {
+    deviceGroups {
+      edges {
+        node {
+          id
+          name
+          channel {
+            id
+            name
+          }
+        }
+      }
+    }
+  }
+`;
+
+// react-hook-form returns targetGroups validation error as Array<Record<string, FieldError>> type
+// ignoring eventual minimum length validation error type.
+// TargetGroupsErrors handles errors as unknown and uses type guards to render type-safe error message.
+// TODO: update RHF
+const TargetGroupsErrors = ({ errors }: { errors: unknown }) => {
+  const intl = useIntl();
+  const fmt = intl.formatMessage;
+
+  if (errors == null) {
+    return null;
+  }
+  if (typeof errors === "object" && !Array.isArray(errors)) {
+    if (
+      "message" in errors &&
+      typeof (errors as Record<"message", unknown>).message === "string"
+    ) {
+      const message = (errors as Record<"message", string>).message;
+      return <>{fmt({ id: message })}</>;
+    }
+  }
+  return null;
+};
+type ChannelOutputData = {
+  name: string;
+  handle: string;
+  targetGroupIds: string[];
+};
+
+const getTargetGroupValue = (targetGroup: TargetGroupExtended) =>
+  targetGroup.id;
+
+const transformOutputData = ({
+  id: _id,
+  targetGroups,
+  ...rest
+}: ChannelUpdateFormData): ChannelOutputData => ({
+  ...rest,
+  targetGroupIds: targetGroups.map((targetGroup) => targetGroup.id),
+});
+
+type Props = {
+  channelRef: UpdateChannel_ChannelFragment$key;
+  optionsRef: UpdateChannel_OptionsFragment$key;
+  isLoading?: boolean;
+  onSubmit: (data: ChannelOutputData) => void;
+  onDelete: () => void;
+};
+
+const UpdateChannel = ({
+  channelRef,
+  optionsRef,
+  isLoading = false,
+  onSubmit,
+  onDelete,
+}: Props) => {
+  const channel = useFragment(UPDATE_UPDATE_CHANNEL_FRAGMENT, channelRef);
+
+  const { deviceGroups: targetGroups } = useFragment(
+    UPDATE_UPDATE_CHANNEL_OPTIONS_FRAGMENT,
+    optionsRef,
+  );
+
+  const {
+    register,
+    handleSubmit,
+    formState: { errors, isDirty },
+    control,
+    reset,
+  } = useForm<ChannelUpdateFormData>({
+    mode: "onTouched",
+    defaultValues: {
+      ...channel,
+      targetGroups: channel.targetGroups.edges?.map((edge) => edge.node),
+    },
+    resolver: zodResolver(updateChannelSchema),
+  });
+
+  useEffect(() => {
+    reset({
+      ...channel,
+      targetGroups: channel.targetGroups.edges?.map((edge) => edge.node),
+    });
+  }, [reset, channel]);
+
+  const intl = useIntl();
+
+  const getTargetGroupLabel = useCallback(
+    (targetGroup: TargetGroupExtended) => {
+      if (
+        targetGroup.channel === null ||
+        targetGroup.channel.id === channel.id
+      ) {
+        return targetGroup.name;
+      }
+      return intl.formatMessage(
+        {
+          id: "forms.UpdateChannel.targetGroupWithChannelLabel",
+          defaultMessage: "{targetGroupName} (used for {channelName})",
+          description:
+            "Target group label of select option with optional update channel name it used for.",
+        },
+        {
+          targetGroupName: targetGroup.name,
+          channelName: targetGroup.channel.name,
+        },
+      );
+    },
+    [intl, channel.id],
+  );
+  const isTargetGroupUsedByOtherChannel = useCallback(
+    (targetGroup: TargetGroupExtended) => {
+      return !(
+        targetGroup.channel === null || targetGroup.channel.id === channel.id
+      );
+    },
+    [channel.id],
+  );
+
+  const targetGroupOptions = useMemo(() => {
+    // move disabled options to the end
+    return (targetGroups?.edges?.map((edge) => edge.node) || []).toSorted(
+      (group1, group2) => {
+        const group1Disabled = isTargetGroupUsedByOtherChannel(group1);
+        const group2Disabled = isTargetGroupUsedByOtherChannel(group2);
+
+        if (group1Disabled === group2Disabled) {
+          return 0;
+        }
+        if (group1Disabled) {
+          return 1;
+        }
+        return -1;
+      },
+    );
+  }, [targetGroups, isTargetGroupUsedByOtherChannel]);
+
+  const onFormSubmit = (data: ChannelUpdateFormData) => {
+    onSubmit(transformOutputData(data));
+  };
+
+  const canSubmit = !isLoading && isDirty;
+  const canReset = isDirty && !isLoading;
+
+  return (
+    <form onSubmit={handleSubmit(onFormSubmit)}>
+      <Stack gap={3}>
+        <FormRow
+          id="update-channel-form-name"
+          label={
+            <FormattedMessage
+              id="forms.UpdateChannel.nameLabel"
+              defaultMessage="Name"
+            />
+          }
+        >
+          <Form.Control {...register("name")} isInvalid={!!errors.name} />
+          <FormFeedback feedback={errors.name?.message} />
+        </FormRow>
+        <FormRow
+          id="update-channel-form-handle"
+          label={
+            <FormattedMessage
+              id="forms.UpdateChannel.handleLabel"
+              defaultMessage="Handle"
+            />
+          }
+        >
+          <Form.Control {...register("handle")} isInvalid={!!errors.handle} />
+          <FormFeedback feedback={errors.handle?.message} />
+        </FormRow>
+        <FormRow
+          id="update-channel-form-target-groups"
+          label={
+            <FormattedMessage
+              id="forms.UpdateChannel.targetGroupsLabel"
+              defaultMessage="Target Groups"
+            />
+          }
+        >
+          <Controller
+            name="targetGroups"
+            control={control}
+            render={({
+              field: { value, onChange, onBlur },
+              fieldState: { invalid },
+            }) => (
+              <MultiSelect
+                invalid={invalid}
+                value={value}
+                onChange={onChange}
+                onBlur={onBlur}
+                options={targetGroupOptions}
+                getOptionLabel={getTargetGroupLabel}
+                getOptionValue={getTargetGroupValue}
+                isOptionDisabled={isTargetGroupUsedByOtherChannel}
+              />
+            )}
+          />
+          <Form.Control.Feedback type="invalid">
+            {errors.targetGroups && (
+              <TargetGroupsErrors errors={errors.targetGroups} />
+            )}
+          </Form.Control.Feedback>
+        </FormRow>
+        <Stack
+          direction="horizontal"
+          gap={3}
+          className="justify-content-end align-items-center"
+        >
+          <Button variant="primary" type="submit" disabled={!canSubmit}>
+            {isLoading && <Spinner size="sm" className="me-2" />}
+            <FormattedMessage
+              id="forms.UpdateChannel.submitButton"
+              defaultMessage="Update"
+            />
+          </Button>
+          <Button
+            variant="secondary"
+            disabled={!canReset}
+            onClick={() => reset()}
+          >
+            <FormattedMessage
+              id="forms.UpdateChannel.resetButton"
+              defaultMessage="Reset"
+            />
+          </Button>
+          <Button variant="danger" onClick={onDelete}>
+            <FormattedMessage
+              id="forms.UpdateChannel.deleteButton"
+              defaultMessage="Delete"
+            />
+          </Button>
+        </Stack>
+      </Stack>
+    </form>
+  );
+};
+
+export type { ChannelOutputData };
+
+export default UpdateChannel;

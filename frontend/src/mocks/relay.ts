@@ -1,39 +1,42 @@
 /*
-  This file is part of Edgehog.
-
-  Copyright 2021-2023 SECO Mind Srl
-
-  Licensed under the Apache License, Version 2.0 (the "License");
-  you may not use this file except in compliance with the License.
-  You may obtain a copy of the License at
-
-    http://www.apache.org/licenses/LICENSE-2.0
-
-  Unless required by applicable law or agreed to in writing, software
-  distributed under the License is distributed on an "AS IS" BASIS,
-  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-  See the License for the specific language governing permissions and
-  limitations under the License.
-
-  SPDX-License-Identifier: Apache-2.0
-*/
+ * This file is part of Edgehog.
+ *
+ * Copyright 2021-2025 SECO Mind Srl
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *    http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
 
 import { MockPayloadGenerator } from "relay-test-utils";
 
-import assets from "assets";
+import assets from "@/assets";
 
 const relayMockResolvers: MockPayloadGenerator.MockResolvers = {
-  SystemModel() {
+  SystemModel(_, generateId) {
+    const id = generateId();
     return {
+      id: btoa(`SystemModel:${id}`),
       handle: "esp32-dev-kit-c",
       name: "ESP32-DevKitC",
       partNumbers: ["AM_0000001"],
       pictureUrl: assets.images.brand,
     };
   },
-  BaseImage() {
+  BaseImage(_, generateId) {
+    const id = generateId();
     return {
-      id: btoa("BaseImage:1"),
+      id: btoa(`BaseImage:${id}`),
       description: "Base Image Description",
       releaseDisplayName: "release-1",
       startingVersionRequirement: null,
@@ -43,10 +46,9 @@ const relayMockResolvers: MockPayloadGenerator.MockResolvers = {
   },
   BaseImageCollection(_, generateId) {
     const id = generateId();
-    const handle = `base-image-collection-id-${id}`;
     return {
-      id: handle,
-      handle,
+      id: btoa(`BaseImageCollection:${id}`),
+      handle: `base-image-collection-${id}`,
       name: `Base Image Collection ${id}`,
     };
   },
@@ -58,11 +60,12 @@ const relayMockResolvers: MockPayloadGenerator.MockResolvers = {
       status: "CHARGING",
     };
   },
-  Device() {
+  Device(_, generateId) {
+    const id = generateId();
     return {
+      id: btoa(`Device:${id}`),
       deviceId: "DqL4H107S42WBEHmDrvPLQ",
-      id: "1",
-      name: "Thingie",
+      name: "Thingy",
       capabilities: [
         "HARDWARE_INFO",
         "BASE_IMAGE",
@@ -81,8 +84,9 @@ const relayMockResolvers: MockPayloadGenerator.MockResolvers = {
     };
   },
   DeviceGroup(_, generateId) {
+    const id = generateId();
     return {
-      id: `device-group-id-${generateId()}`,
+      id: btoa(`DeviceGroup:${id}`),
       name: "Tags: foo",
       handle: "tags-foo",
       selector: '"foo" in tags',
@@ -97,8 +101,10 @@ const relayMockResolvers: MockPayloadGenerator.MockResolvers = {
       memoryTotalBytes: 409600,
     };
   },
-  HardwareType() {
+  HardwareType(_, generateId) {
+    const id = generateId();
     return {
+      id: btoa(`HardwareType:${id}`),
       handle: "esp32",
       name: "ESP32",
       partNumbers: ["HT_0000001"],
@@ -173,6 +179,36 @@ const relayMockResolvers: MockPayloadGenerator.MockResolvers = {
       taskCount: 12,
       uptimeMilliseconds: 5785,
       timestamp: "2021-11-15T11:44:57.432Z",
+    };
+  },
+  Channel(_, generateId) {
+    const id = generateId();
+    return {
+      id: btoa(`UpdateChannel:${id}`),
+      name: "Foo devices",
+      handle: "channel-foo",
+    };
+  },
+  UpdateCampaign(_, generateId) {
+    const id = generateId();
+    return {
+      id: btoa(`UpdateCampaign:${id}`),
+      name: `Update Campaign ${id}`,
+      status: "IN_PROGRESS",
+      outcome: null,
+      rolloutMechanism: {
+        maxFailurePercentage: 5,
+        maxInProgressUpdates: 2,
+        otaRequestRetries: 10,
+        otaRequestTimeoutSeconds: 120,
+        forceDowngrade: false,
+      },
+    };
+  },
+  UpdateTarget(_, generateId) {
+    return {
+      id: btoa(`UpdateTarget:${generateId()}`),
+      status: "PENDING",
     };
   },
   WifiScanResult() {

@@ -1,7 +1,6 @@
-#
 # This file is part of Edgehog.
 #
-# Copyright 2021 SECO Mind Srl
+# Copyright 2021, 2026 SECO Mind Srl
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
@@ -16,18 +15,62 @@
 # limitations under the License.
 #
 # SPDX-License-Identifier: Apache-2.0
-#
 
 import Config
 
+url_host = System.get_env("URL_HOST", "localhost")
+url_port = System.get_env("URL_PORT", "4000")
+url_scheme = System.get_env("URL_SCHEME", "http")
+
+check_origin =
+  case System.get_env("GQL_SUBSCRIPTIONS_ALLOWED_ORIGINS") do
+    nil ->
+      ["//localhost", "//127.0.0.1"]
+
+    raw_origins ->
+      raw_origins
+      |> String.split(",", trim: true)
+      |> Enum.map(&String.trim/1)
+      |> Enum.reject(&(&1 == ""))
+  end
+
+database = %{
+  username: System.get_env("DATABASE_USERNAME", "postgres"),
+  password: System.get_env("DATABASE_PASSWORD", "postgres"),
+  hostname: System.get_env("DATABASE_HOSTNAME", "localhost"),
+  name: System.get_env("DATABASE_NAME", "edgehog_dev")
+}
+
+config :azurex, Azurex.Blob.Config,
+  api_url: "http://localhost:10000/devstoreaccount1",
+  default_container: "edgehog",
+  storage_account_name: "devstoreaccount1",
+  storage_account_key:
+    "Eby8vdM02xNOcqFlqUwJPLlmEtlCDXJ1OUzFT50uSRZ6IFsuFq2UVErCz4I6tq/K1SZFPTOtr/KBHBeksoGMGw=="
+
 # Configure your database
 config :edgehog, Edgehog.Repo,
-  username: "postgres",
-  password: "postgres",
-  database: "edgehog_dev",
-  hostname: "localhost",
+  username: database.username,
+  password: database.password,
+  database: database.name,
+  hostname: database.hostname,
   show_sensitive_data_on_connection_error: true,
   pool_size: 10
+
+forwarder_hostname = System.get_env("EDGEHOG_FORWARDER_HOSTNAME", "localhost")
+forwarder_port = System.get_env("EDGEHOG_FORWARDER_PORT", "4001")
+
+forwarder_secure_sessions? =
+  System.get_env("EDGEHOG_FORWARDER_SECURE_SESSIONS", "false") == "true"
+
+config :edgehog, :edgehog_forwarder, %{
+  hostname: forwarder_hostname,
+  port: String.to_integer(forwarder_port),
+  secure_sessions?: forwarder_secure_sessions?,
+  enabled?: forwarder_hostname != nil
+}
+
+# Mimic production environment variables, default to phoenix defaults.
 
 # For development, we disable any cache and enable
 # debugging and code reloading.
@@ -37,9 +80,17 @@ config :edgehog, Edgehog.Repo,
 # with esbuild to bundle .js and .css sources.
 config :edgehog, EdgehogWeb.Endpoint,
   # Binding to loopback ipv4 address prevents access from other machines.
-  # Change to `ip: {0, 0, 0, 0}` to allow access from other machines.
-  http: [ip: {127, 0, 0, 1}, port: 4000],
-  check_origin: false,
+  # Change to `ip: {127, 0, 0, 1}` to deny access from other machines.
+  http: [
+    ip: {0, 0, 0, 0},
+    port: String.to_integer(System.get_env("PORT") || "4000")
+  ],
+  url: [
+    host: url_host,
+    scheme: url_scheme,
+    port: url_port
+  ],
+  check_origin: check_origin,
   code_reloader: true,
   debug_errors: true,
   secret_key_base: "uEb3NXr0KodsrjUUUo98VBEExFFAolxlfOW7ZzP/OGgd1R2pDhwMddZXjvUp/3MW",
@@ -69,30 +120,47 @@ config :edgehog, EdgehogWeb.Endpoint,
 # configured to run both http and https servers on
 # different ports.
 
-# Do not include timestamps in development logs
-config :logger, :console, format: "[$level] $message $metadata\n"
+max_upload_size_bytes =
+  "MAX_UPLOAD_SIZE_BYTES"
+  |> System.get_env(to_string(4_000_000_000))
+  |> String.to_integer()
 
-# Set a higher stacktrace during development. Avoid configuring such
-# in production as building large stacktraces may be expensive.
-config :phoenix, :stacktrace_depth, 20
-
-# Initialize plugs at runtime for faster development compilation
-config :phoenix, :plug_init_mode, :runtime
-
-config :waffle,
-  storage: Waffle.Storage.S3,
-  bucket: "edgehog",
-  asset_host: "http://localhost:9000/edgehog",
-  virtual_host: true
-
-config :ex_aws,
-  access_key_id: "minioadmin",
-  secret_access_key: "minioadmin"
+config :edgehog,
+  enable_s3_storage?: true,
+  max_upload_size_bytes: max_upload_size_bytes,
+  storage_type: :s3,
+  storage_bucket: "edgehog",
+  s3_presign_host_config: %{
+    scheme: "http://",
+    host: "rustfs-storage.edgehog.localhost",
+    port: 9000
+  }
 
 config :ex_aws, :s3,
   scheme: "http://",
   host: "localhost",
   port: "9000"
 
+config :ex_aws,
+  access_key_id: "rustfsadmin",
+  secret_access_key: "rustfsadmin"
+
 config :goth,
   disabled: true
+
+# Do not include timestamps in development logs
+config :logger, :console, format: "[$level] $message $metadata\n"
+
+# Initialize plugs at runtime for faster development compilation
+config :phoenix, :plug_init_mode, :runtime
+
+# Set a higher stacktrace during development. Avoid configuring such
+# in production as building large stacktraces may be expensive.
+config :phoenix, :stacktrace_depth, 20
+
+config :waffle,
+  http_client: Waffle.HTTPClient.Req,
+  storage: Waffle.Storage.S3,
+  bucket: "edgehog",
+  asset_host: "http://rustfs-storage.edgehog.localhost:9000/edgehog",
+  virtual_host: false

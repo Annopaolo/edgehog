@@ -1,7 +1,7 @@
 #
 # This file is part of Edgehog.
 #
-# Copyright 2022 SECO Mind Srl
+# Copyright 2022 - 2026 SECO Mind Srl
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
@@ -19,10 +19,11 @@
 #
 
 defmodule Edgehog.Astarte.Device.CellularConnectionTest do
-  use ExUnit.Case
+  use ExUnit.Case, async: true
 
   alias Edgehog.Astarte.Device.CellularConnection
-  alias Edgehog.Astarte.Device.CellularConnection.{ModemProperties, ModemStatus}
+  alias Edgehog.Astarte.Device.CellularConnection.ModemProperties
+  alias Edgehog.Astarte.Device.CellularConnection.ModemStatus
 
   @modem1_properties_data %{
     "apn" => "company.com",

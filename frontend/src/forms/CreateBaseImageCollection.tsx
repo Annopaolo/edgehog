@@ -1,171 +1,289 @@
-/*
-  This file is part of Edgehog.
+// This file is part of Edgehog.
+//
+// Copyright 2023 - 2026 SECO Mind Srl
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//    http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+//
+// SPDX-License-Identifier: Apache-2.0
 
-  Copyright 2023 SECO Mind Srl
-
-  Licensed under the Apache License, Version 2.0 (the "License");
-  you may not use this file except in compliance with the License.
-  You may obtain a copy of the License at
-
-    http://www.apache.org/licenses/LICENSE-2.0
-
-  Unless required by applicable law or agreed to in writing, software
-  distributed under the License is distributed on an "AS IS" BASIS,
-  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-  See the License for the specific language governing permissions and
-  limitations under the License.
-
-  SPDX-License-Identifier: Apache-2.0
-*/
-
-import React from "react";
+import { useCallback, useMemo, useState } from "react";
 import { useForm } from "react-hook-form";
 import { FormattedMessage, useIntl } from "react-intl";
-import { yupResolver } from "@hookform/resolvers/yup";
+import { graphql, usePaginationFragment } from "react-relay/hooks";
+import { zodResolver } from "@hookform/resolvers/zod";
 
-import Button from "components/Button";
-import Col from "components/Col";
-import Form from "components/Form";
-import Row from "components/Row";
-import Spinner from "components/Spinner";
-import Stack from "components/Stack";
-import { baseImageCollectionHandleSchema, yup } from "forms";
+import Button from "@/components/ui/button/Button";
+import Form from "@/components/ui/form/Form";
+import Spinner from "@/components/ui/spinner/Spinner";
+import Stack from "@/components/ui/stack/Stack";
+import { FormRow } from "@/components/ui/form-row/FormRow";
+import useRelayConnectionPagination from "@/hooks/useRelayConnectionPagination";
+import { BaseImageCollectionRecord } from "@/pages/BaseImageCollectionCreate";
 
-const FormRow = ({
-  id,
-  label,
-  children,
-}: {
-  id: string;
-  label: React.ReactNode;
-  children: React.ReactNode;
-}) => (
-  <Form.Group as={Row} controlId={id}>
-    <Form.Label column sm={3}>
-      {label}
-    </Form.Label>
-    <Col sm={9}>{children}</Col>
-  </Form.Group>
-);
+import type {
+  CreateBaseImageCollection_OptionsFragment$data,
+  CreateBaseImageCollection_OptionsFragment$key,
+} from "@/api/__generated__/CreateBaseImageCollection_OptionsFragment.graphql";
+import type { CreateBaseImageCollection_PaginationQuery } from "@/api/__generated__/CreateBaseImageCollection_PaginationQuery.graphql";
+import {
+  BaseImageCollectionFormData,
+  baseImageCollectionSchema,
+} from "@/forms/validation";
+import FormFeedback from "@/forms/FormFeedback";
+import SelectFormField from "@/forms/SelectFormFIeld";
 
-type BaseImageCollectionData = {
+const CREATE_BASE_IMAGE_COLLECTION_FRAGMENT = graphql`
+  fragment CreateBaseImageCollection_OptionsFragment on RootQueryType
+  @refetchable(queryName: "CreateBaseImageCollection_PaginationQuery")
+  @argumentDefinitions(filter: { type: "SystemModelFilterInput" }) {
+    systemModels(first: $first, after: $after, filter: $filter)
+      @connection(key: "CreateBaseImageCollection_systemModels") {
+      edges {
+        node {
+          id
+          name
+        }
+      }
+    }
+  }
+`;
+
+type SystemModelRecord = NonNullable<
+  NonNullable<
+    CreateBaseImageCollection_OptionsFragment$data["systemModels"]
+  >["edges"]
+>[number]["node"];
+
+type BaseImageCollectionOutputData = {
   name: string;
   handle: string;
   systemModelId: string;
 };
 
-const baseImageCollectionSchema = yup
-  .object({
-    name: yup.string().required(),
-    handle: baseImageCollectionHandleSchema.required(),
-    systemModelId: yup.string().required(),
-  })
-  .required();
-
-const initialData: BaseImageCollectionData = {
+const initialData: BaseImageCollectionFormData = {
   name: "",
   handle: "",
-  systemModelId: "",
+  systemModel: { id: "", name: "" },
 };
 
-type SystemModelOption = {
-  id: string;
-  name: string;
+const transformOutputData = (
+  data: BaseImageCollectionFormData,
+): BaseImageCollectionOutputData => {
+  const baseImageCollection: BaseImageCollectionOutputData = {
+    name: data.name,
+    handle: data.handle,
+    systemModelId: data.systemModel.id,
+  };
+  return baseImageCollection;
 };
 
-type Props = {
-  systemModels: SystemModelOption[];
+const noSystemModelOptionsMessage = (
+  intl: ReturnType<typeof useIntl>,
+  inputValue: string,
+) =>
+  inputValue
+    ? intl.formatMessage(
+        {
+          id: "forms.CreateBaseImageCollection.noSystemModelsFoundMatching",
+          defaultMessage: 'No system models found matching "{inputValue}"',
+        },
+        { inputValue },
+      )
+    : intl.formatMessage({
+        id: "forms.CreateBaseImageCollection.noSystemModelsAvailable",
+        defaultMessage: "No system models available",
+      });
+
+type CreateBaseImageCollectionFormProps = {
+  optionsRef: CreateBaseImageCollection_OptionsFragment$key;
   isLoading?: boolean;
-  onSubmit: (data: BaseImageCollectionData) => void;
+  onSubmit: (data: BaseImageCollectionOutputData) => void;
+  baseImageCollections?: BaseImageCollectionRecord[];
 };
 
 const CreateBaseImageCollectionForm = ({
-  systemModels,
+  optionsRef,
   isLoading = false,
   onSubmit,
-}: Props) => {
+  baseImageCollections = [],
+}: CreateBaseImageCollectionFormProps) => {
   const intl = useIntl();
+
   const {
+    data: paginationData,
+    loadNext,
+    hasNext,
+    isLoadingNext,
+    refetch,
+  } = usePaginationFragment<
+    CreateBaseImageCollection_PaginationQuery,
+    CreateBaseImageCollection_OptionsFragment$key
+  >(CREATE_BASE_IMAGE_COLLECTION_FRAGMENT, optionsRef);
+
+  const [searchText, setSearchText] = useState<string | null>(null);
+
+  const { onLoadMore } = useRelayConnectionPagination({
+    hasNext,
+    isLoadingNext,
+    loadNext,
+    refetch,
+    searchText,
+    buildFilter: (text) => {
+      if (text === "") {
+        return undefined;
+      }
+
+      return {
+        name: {
+          ilike: `%${text}%`,
+        },
+      };
+    },
+  });
+
+  const systemModels = useMemo(() => {
+    return (
+      paginationData.systemModels?.edges
+        ?.map((edge) => edge?.node)
+        .filter((node): node is SystemModelRecord => node != null) ?? []
+    );
+  }, [paginationData]);
+
+  const {
+    control,
     register,
     handleSubmit,
     formState: { errors },
-  } = useForm<BaseImageCollectionData>({
+  } = useForm<BaseImageCollectionFormData>({
     mode: "onTouched",
     defaultValues: initialData,
-    resolver: yupResolver(baseImageCollectionSchema),
+    resolver: zodResolver(baseImageCollectionSchema),
   });
 
+  const isSystemModelUsedByOtherBaseImageCollection = useCallback(
+    (systemModel: SystemModelRecord) =>
+      baseImageCollections.find(
+        (baseImageCollection: BaseImageCollectionRecord) =>
+          baseImageCollection.systemModel.id === systemModel.id,
+      ) !== undefined,
+    [baseImageCollections],
+  );
+
+  // Sort system models: available first, used ones last
+  const systemModelOptions = useMemo(() => {
+    return systemModels.sort((model1, model2) => {
+      const model1Used = isSystemModelUsedByOtherBaseImageCollection(model1);
+      const model2Used = isSystemModelUsedByOtherBaseImageCollection(model2);
+      return Number(model1Used) - Number(model2Used);
+    });
+  }, [systemModels, isSystemModelUsedByOtherBaseImageCollection]);
+
+  const getSystemModelLabel = useCallback(
+    (systemModel: SystemModelRecord) => {
+      const usedInBaseImageCollection = baseImageCollections.find(
+        (baseImageCollection) =>
+          baseImageCollection.systemModel.id === systemModel.id,
+      );
+
+      if (usedInBaseImageCollection) {
+        return intl.formatMessage(
+          {
+            id: "forms.CreateBaseImageCollection.systemModelWithBaseImageCollectionLabel",
+            defaultMessage:
+              "{systemModelName} (used for {baseImageCollectionName})",
+            description:
+              "System model label of select option with base image collection name it is used for.",
+          },
+          {
+            systemModelName: systemModel.name,
+            baseImageCollectionName: usedInBaseImageCollection?.name ?? "",
+          },
+        );
+      } else {
+        return systemModel.name;
+      }
+    },
+    [intl, baseImageCollections],
+  );
+
+  const onFormSubmit = (data: BaseImageCollectionFormData) =>
+    onSubmit(transformOutputData(data));
+
   return (
-    <form onSubmit={handleSubmit(onSubmit)}>
+    <form onSubmit={handleSubmit(onFormSubmit)}>
       <Stack gap={3}>
         <FormRow
           id="create-base-image-collection-form-name"
           label={
             <FormattedMessage
-              id="components.CreateBaseImageCollectionForm.nameLabel"
+              id="forms.CreateBaseImageCollection.nameLabel"
               defaultMessage="Name"
             />
           }
         >
           <Form.Control {...register("name")} isInvalid={!!errors.name} />
-          <Form.Control.Feedback type="invalid">
-            {errors.name?.message && (
-              <FormattedMessage id={errors.name?.message} />
-            )}
-          </Form.Control.Feedback>
+          <FormFeedback feedback={errors.name?.message} />
         </FormRow>
         <FormRow
           id="create-base-image-collection-form-handle"
           label={
             <FormattedMessage
-              id="components.CreateBaseImageCollectionForm.handleLabel"
+              id="forms.CreateBaseImageCollection.handleLabel"
               defaultMessage="Handle"
             />
           }
         >
           <Form.Control {...register("handle")} isInvalid={!!errors.handle} />
-          <Form.Control.Feedback type="invalid">
-            {errors.handle?.message && (
-              <FormattedMessage id={errors.handle?.message} />
-            )}
-          </Form.Control.Feedback>
+          <FormFeedback feedback={errors.handle?.message} />
         </FormRow>
         <FormRow
           id="create-base-image-collection-form-system-model"
           label={
             <FormattedMessage
-              id="components.CreateBaseImageCollectionForm.systemModelLabel"
+              id="forms.CreateBaseImageCollection.systemModelLabel"
               defaultMessage="System Model"
             />
           }
         >
-          <Form.Select
-            {...register("systemModelId")}
-            isInvalid={!!errors.systemModelId}
-          >
-            <option value="" disabled>
-              {intl.formatMessage({
-                id: "components.CreateBaseImageCollectionForm.systemModelOption",
-                defaultMessage: "Select a System Model",
-              })}
-            </option>
-            {systemModels.map((systemModelOption) => (
-              <option key={systemModelOption.id} value={systemModelOption.id}>
-                {systemModelOption.name}
-              </option>
-            ))}
-          </Form.Select>
-          <Form.Control.Feedback type="invalid">
-            {errors.systemModelId?.message && (
-              <FormattedMessage id={errors.systemModelId?.message} />
-            )}
-          </Form.Control.Feedback>
+          <SelectFormField
+            name="systemModel"
+            control={control}
+            valueType="object"
+            options={systemModelOptions.map((systemModel) => ({
+              value: systemModel.id,
+              label: getSystemModelLabel(systemModel),
+              disabled:
+                isSystemModelUsedByOtherBaseImageCollection(systemModel),
+            }))}
+            placeholder={intl.formatMessage({
+              id: "forms.CreateBaseImageCollection.systemModelOption",
+              defaultMessage: "Search or select a system model...",
+            })}
+            isOptionDisabled={(option) => !!option.disabled}
+            noOptionsMessage={({ inputValue }) =>
+              noSystemModelOptionsMessage(intl, inputValue)
+            }
+            isLoading={isLoadingNext}
+            onMenuScrollToBottom={onLoadMore}
+            onInputChange={setSearchText}
+          />
+          <FormFeedback feedback={errors.systemModel?.id?.message} />
         </FormRow>
         <div className="d-flex justify-content-end align-items-center">
           <Button variant="primary" type="submit" disabled={isLoading}>
             {isLoading && <Spinner size="sm" className="me-2" />}
             <FormattedMessage
-              id="components.CreateBaseImageCollectionForm.submitButton"
+              id="forms.CreateBaseImageCollection.submitButton"
               defaultMessage="Create"
             />
           </Button>
@@ -175,6 +293,6 @@ const CreateBaseImageCollectionForm = ({
   );
 };
 
-export type { BaseImageCollectionData };
+export type { BaseImageCollectionOutputData };
 
 export default CreateBaseImageCollectionForm;
